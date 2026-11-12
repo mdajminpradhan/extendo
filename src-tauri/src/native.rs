@@ -85,7 +85,11 @@ pub struct OnlineDisplay {
 }
 
 pub fn list_displays() -> Vec<OnlineDisplay> {
-    serde_json::from_str(&take_string(unsafe { ext_list_displays() })).unwrap_or_default()
+    let raw = take_string(unsafe { ext_list_displays() });
+    serde_json::from_str(&raw).unwrap_or_else(|e| {
+        tracing::error!(error = %e, %raw, "could not parse display list");
+        Vec::new()
+    })
 }
 
 pub fn local_hostname() -> String {

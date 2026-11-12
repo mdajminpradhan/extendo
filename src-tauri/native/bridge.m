@@ -178,10 +178,11 @@ char *ext_list_displays(void) {
             @"width" : @(w), @"height" : @(h),
             @"pixelWidth" : @(pw), @"pixelHeight" : @(ph),
             @"refresh" : @(hz),
-            @"builtin" : @(CGDisplayIsBuiltin(did) != 0),
-            @"main" : @(CGDisplayIsMain(did) != 0),
-            @"asleep" : @(CGDisplayIsAsleep(did) != 0),
-            @"virtual" : @([ours containsObject:@(did)]),
+            // @YES/@NO so NSJSONSerialization emits true/false (not 1/0).
+            @"builtin" : CGDisplayIsBuiltin(did) ? @YES : @NO,
+            @"main" : CGDisplayIsMain(did) ? @YES : @NO,
+            @"asleep" : CGDisplayIsAsleep(did) ? @YES : @NO,
+            @"virtual" : [ours containsObject:@(did)] ? @YES : @NO,
         }];
     }
     NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:nil];

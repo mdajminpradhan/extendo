@@ -4,8 +4,8 @@
   --amber-hi: #fbbf24;
   --amber-lo: #d97706;
   --amber-glow: rgba(245, 158, 11, 0.35);
-  --bg: #07060d;
-  --glass: rgba(22, 20, 32, 0.62);
+  --bg: #030308;
+  --glass: rgba(255, 255, 255, 0.015);
   --glass-hi: rgba(34, 30, 48, 0.75);
   --text: #f6f3ee;
   --muted: #a39e94;
@@ -17,8 +17,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
 body {
-  background: radial-gradient(1200px 700px at 85% -10%, rgba(245, 158, 11, 0.18), transparent 60%),
-    radial-gradient(900px 600px at -10% 110%, rgba(236, 72, 153, 0.12), transparent 60%), var(--bg);
+  background: var(--bg);
   color: var(--text);
   font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -27,7 +26,7 @@ body {
 
 header {
   position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 16px; padding: 14px 24px;
-  background: rgba(7, 6, 13, 0.55); backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+  background: rgba(3, 3, 8, 0.4); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; letter-spacing: 0.2px; }
@@ -43,8 +42,6 @@ header {
 main { position: relative; z-index: 1; padding: 20px 24px 48px; display: grid; gap: 16px; max-width: 1100px; margin: 0 auto; }
 section, .card {
   background: var(--glass); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px;
-  backdrop-filter: blur(20px) saturate(130%); -webkit-backdrop-filter: blur(20px) saturate(130%);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
 }
 #displays { background: none; border: 0; padding: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; display: grid; gap: 16px; }
 section:empty { display: none; }
@@ -76,7 +73,7 @@ button.ghost:hover { background: rgba(255, 255, 255, 0.06); border-color: transp
 
 input, select {
   font: inherit; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line);
-  background: rgba(0, 0, 0, 0.35); color: var(--text); outline: none; transition: border-color 0.15s;
+  background: rgba(3, 3, 8, 0.6); color: var(--text); outline: none; transition: border-color 0.15s;
 }
 input:focus, select:focus { border-color: var(--amber); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18); }
 input[type=number] { width: 90px; }
@@ -105,10 +102,10 @@ label:has(input:checked) { color: var(--text); }
 .urls a { display: block; color: var(--amber-hi); word-break: break-all; text-decoration: none; font-weight: 600; padding: 1px 0; }
 .urls a:first-child { font-size: 15px; }
 .urls a:hover { text-decoration: underline; }
-fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 14px 0 0; background: rgba(0, 0, 0, 0.15); }
+fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 14px 0 0; background: transparent; }
 legend { color: var(--amber-hi); padding: 0 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; }
 .stats { font: 12px/1.6 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; color: var(--muted); }
-[data-live="stats"]:not(:empty) { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.3);
+[data-live="stats"]:not(:empty) { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: transparent;
   border-left: 3px solid var(--amber); }
 .viewer { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(245, 158, 11, 0.06); border: 1px solid rgba(245, 158, 11, 0.18); }
 

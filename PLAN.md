@@ -319,7 +319,7 @@ platforms, Intel Macs, other macOS versions.
     (`identifier "com.extendo.app" and certificate leaf = H"…"`) stable.
 11. **DMG** is built with `hdiutil` (app + /Applications link) instead of Tauri's Finder-scripted
     DMG bundler, which needs GUI automation.
-12. **Mac UI**: vanilla TS, amber theme on a dark animated starfield (one canvas, ~30 fps, paused
+12. **Mac UI**: vanilla TS, amber theme on a pure starfield (no panel fills or glows) (one canvas, ~30 fps, paused
     when hidden, respects reduced motion). `?demo` in a plain browser shows sample data.
 13. **Not verified on this machine**: real capture (needs the user to grant Screen Recording to
     Extendo) and real browsers on the Surface/iPad (no second device here; headless Chromium on
