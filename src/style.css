@@ -122,3 +122,71 @@ ol b { color: var(--text); }
 ::selection { background: rgba(245, 158, 11, 0.4); }
 @media (prefers-reduced-motion: reduce) { .pill.on { animation: none; } }
 [hidden] { display: none !important; }
+
+/* ---- compact tabbed layout ---- */
+#perm { padding: 14px 18px; }
+#perm .card-head { margin: 0; }
+button.icon { font-size: 18px; padding: 4px 10px; }
+button.small { padding: 4px 10px; font-size: 12px; }
+.card-head .title { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sub { color: var(--muted); font-size: 12px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 4px 0 16px; }
+.tabs button { background: none; border: 0; border-radius: 0; padding: 8px 12px; color: var(--muted);
+  border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 600; }
+.tabs button:hover { color: var(--text); background: none; }
+.tabs button.active { color: var(--amber-hi); border-bottom-color: var(--amber); }
+.count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 99px; font-size: 11px;
+  background: var(--amber); color: #1a1205; }
+.pane { min-height: 120px; }
+
+.connect { display: flex; gap: 22px; align-items: center; }
+.connect .qr svg { width: 136px; height: 136px; }
+.connect .urls { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.main-url { font-size: 20px !important; font-weight: 700; letter-spacing: -0.2px; }
+.alt-url { font-size: 12px; color: var(--muted) !important; font-weight: 500 !important; }
+
+.form { display: grid; gap: 10px; }
+.field { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; color: var(--muted); }
+.field > input, .field > select { width: 100%; max-width: 360px; }
+.actions { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; padding-top: 12px;
+  border-top: 1px solid var(--line); }
+
+.seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.seg button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; text-align: left; }
+.seg button small { color: var(--muted); font-weight: 500; font-size: 11px; }
+.seg button.active { border-color: var(--amber); background: rgba(245, 158, 11, 0.12); box-shadow: 0 0 18px rgba(245, 158, 11, 0.15); }
+.seg button.active b { color: var(--amber-hi); }
+@media (max-width: 720px) { .seg { grid-template-columns: repeat(2, 1fr); } }
+.custom { display: grid; gap: 8px; margin-top: 14px; }
+.slider { display: grid; grid-template-columns: 70px 1fr 90px; align-items: center; gap: 10px; }
+.slider input { width: 100%; }
+.slider b { color: var(--text); font-weight: 600; text-align: right; }
+
+.list { display: grid; margin-top: 12px; }
+.item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0;
+  border-top: 1px solid var(--line); color: var(--text); }
+.item:first-child { border-top: 0; }
+.item em { font-style: normal; margin-left: 6px; }
+
+input.switch { appearance: none; -webkit-appearance: none; width: 34px; height: 20px; border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14); position: relative; cursor: pointer; transition: background 0.2s; border: 0; flex: none; }
+input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; transition: transform 0.2s; }
+input.switch:checked { background: var(--amber); }
+input.switch:checked::after { transform: translateX(14px); }
+
+.kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 16px; }
+.kv div { display: flex; flex-direction: column; }
+.kv span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+.kv b { font-weight: 600; }
+.stats { font: inherit; color: var(--text); }
+.viewer .kv { margin-top: 8px; }
+.err-text { color: var(--err); }
+.match-strip { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 8px 12px; border-radius: 10px;
+  background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); }
+.match-strip span { flex: 1; }
+
+.add-closed { background: none !important; border: 0 !important; padding: 0 !important; }
+.add-btn { width: 100%; padding: 14px; border: 1px dashed rgba(245, 158, 11, 0.4); background: transparent; color: var(--amber-hi);
+  border-radius: var(--radius); font-size: 14px; }
+.add-btn:hover { background: rgba(245, 158, 11, 0.06); border-style: solid; }

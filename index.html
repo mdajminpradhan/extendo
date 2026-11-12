@@ -11,20 +11,16 @@
   <header>
     <div class="brand"><span class="logo">◧</span>Extendo</div>
     <div id="net" class="muted"></div>
-    <button id="settingsBtn" class="ghost">⚙︎ Settings</button>
+    <button id="settingsBtn" class="ghost icon" title="Settings">⚙︎</button>
   </header>
   <div id="banner"></div>
   <main>
     <section id="perm" hidden>
-      <h2>Screen Recording permission needed</h2>
-      <p>Extendo captures your displays to stream them. macOS asks for permission once.</p>
-      <ol>
-        <li>Click <b>Request permission</b>. If nothing appears, click <b>Open System Settings</b>.</li>
-        <li>In <i>Privacy &amp; Security → Screen &amp; System Audio Recording</i>, turn on <b>Extendo</b>.</li>
-        <li>macOS may ask to quit &amp; reopen Extendo. Do that.</li>
-      </ol>
-      <button id="permReq" class="primary">Request permission</button>
-      <button id="permOpen">Open System Settings</button>
+      <div class="card-head"><div class="title"><h3>Allow Screen Recording</h3>
+        <span class="sub">Turn on Extendo in Privacy &amp; Security → Screen Recording, then reopen the app.</span></div>
+        <button id="permOpen">Open Settings</button>
+        <button id="permReq" class="primary">Allow</button>
+      </div>
     </section>
     <section id="settings" hidden></section>
     <section id="displays"></section>

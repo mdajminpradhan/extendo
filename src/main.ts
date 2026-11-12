@@ -97,7 +97,7 @@ function render() {
   if (!state) return;
   const s = state;
   $("#net").innerHTML = s.ips.length
-    ? `<span class="dot"></span>LAN <b>${s.ips.join(", ")}</b> · port <b>${s.port}</b>${s.hostname ? ` · ${esc(s.hostname)}` : ""}`
+    ? `<span class="dot"></span><b>${s.ips[0]}:${s.port}</b>`
     : `<span style="color:var(--err)">No LAN connection</span>`;
   $("#perm").hidden = s.permission;
   renderErrors(s);
@@ -129,18 +129,14 @@ function renderSettings(s: AppStateT) {
   el.dataset.key = key;
   const g = s.general;
   el.innerHTML = `
-    <h2>Settings</h2>
-    <div class="row">
-      <label>Port <input id="gPort" type="number" min="1024" max="65535" value="${g.port}"></label>
-      <span class="hint">(applies after restart)</span>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <label><input id="gRecreate" type="checkbox" ${g.recreateOnLaunch ? "checked" : ""}> Recreate virtual displays on launch</label>
-      <label><input id="gLogin" type="checkbox" ${g.launchAtLogin ? "checked" : ""}> Launch at login</label>
-      <label><input id="gAuto" type="checkbox" ${g.autoMatchKnownDevices ? "checked" : ""}> Auto-apply remembered “Match this device”</label>
-    </div>
-    ${s.loginItem === 2 ? `<p class="hint">macOS needs approval: System Settings → General → Login Items.</p>` : ""}
-    <div class="row" style="margin-top:10px"><button id="gLogs">Open logs folder</button></div>`;
+    <div class="card-head"><div class="title"><h3>Settings</h3></div></div>
+    <div class="list">
+      <label class="item"><span>Launch at login${s.loginItem === 2 ? ` <em class="hint">needs approval in Login Items</em>` : ""}</span><input id="gLogin" type="checkbox" class="switch" ${g.launchAtLogin ? "checked" : ""}></label>
+      <label class="item"><span>Recreate displays on launch</span><input id="gRecreate" type="checkbox" class="switch" ${g.recreateOnLaunch ? "checked" : ""}></label>
+      <label class="item"><span>Remember “Match this device”</span><input id="gAuto" type="checkbox" class="switch" ${g.autoMatchKnownDevices ? "checked" : ""}></label>
+      <label class="item"><span>Port <em class="hint">after restart</em></span><input id="gPort" type="number" min="1024" max="65535" value="${g.port}"></label>
+      <div class="item"><span>Logs</span><button id="gLogs" class="small">Open folder</button></div>
+    </div>`;
   const save = () =>
     call("set_general", {
       general: {
@@ -156,7 +152,7 @@ function renderSettings(s: AppStateT) {
 
 function presetOptions(w: number, h: number) {
   const match = PRESETS.find((p) => p.w === w && p.h === h);
-  return `<option value="">Preset…</option>` +
+  return `<option value="">Custom size</option>` +
     PRESETS.map((p, i) => `<option value="${i}" ${match === p ? "selected" : ""}>${p.label}</option>`).join("");
 }
 
@@ -164,10 +160,10 @@ function renderDisplays(s: AppStateT) {
   const root = $("#displays");
   const ids = new Set(s.displays.map((d) => d.config.id));
   for (const el of Array.from(root.children) as HTMLElement[]) {
-    if (!ids.has(el.dataset.id!)) { el.remove(); cardKeys.delete(el.dataset.id!); }
+    if (el.dataset.id && !ids.has(el.dataset.id)) { el.remove(); cardKeys.delete(el.dataset.id); }
   }
   if (!s.displays.length) {
-    root.innerHTML = `<div class="card empty"><b>No displays yet</b>Create a virtual display below — it shows up on your Mac like a real monitor.</div>`;
+    root.innerHTML = `<div class="card empty"><b>No displays yet</b>Add one below — it appears on your Mac like a real monitor.</div>`;
     return;
   }
   root.querySelector(".empty")?.remove();
@@ -188,65 +184,102 @@ function renderDisplays(s: AppStateT) {
   }
 }
 
+const activeTab = new Map<string, string>();
+const PRESET_INFO: Record<Preset, [string, string]> = {
+  lowNetwork: ["Low", "720p · 30 fps · 2 Mbps"],
+  balanced: ["Balanced", "1080p · 30 fps · 5 Mbps"],
+  smooth: ["Smooth", "1080p · 60 fps · 8 Mbps"],
+  custom: ["Custom", "your own limits"],
+};
+
+function tabs(names: [string, string][], active: string) {
+  return `<nav class="tabs">${names.map(([id, label]) =>
+    `<button data-tab="${id}" class="${id === active ? "active" : ""}">${label}</button>`).join("")}</nav>`;
+}
+
 function buildCard(card: HTMLElement, d: DisplayState) {
   const c = d.config, q = c.quality, virt = c.kind === "virtual";
+  const tab = activeTab.get(c.id) ?? "connect";
+  const spec = `${c.width}×${c.height}${c.hidpi ? " · HiDPI" : ""} · ${c.refresh} Hz`;
   card.innerHTML = `
     <div class="card-head">
-      <h3>${esc(c.name)} <span class="muted">${virt ? "virtual" : "real display"}</span></h3>
+      <div class="title"><h3>${esc(c.name)}</h3><span class="sub">${virt ? "Virtual" : "Real display"} · ${spec}</span></div>
       <span class="pill" data-live="pill"></span>
-      <button data-act="toggle">${c.enabled ? "Stop" : "Start"}</button>
-      <button data-act="remove" class="danger">Remove</button>
+      <button data-act="toggle" class="${c.enabled ? "" : "primary"}">${c.enabled ? "Pause" : "Start"}</button>
     </div>
-    <div class="grid">
-      <div class="qr" data-live="qr"></div>
-      <div>
+    <div data-live="match"></div>
+    ${tabs([["connect", "Connect"], ["display", "Display"], ["quality", "Quality"], ["stats", "Stats"]], tab)}
+
+    <div class="pane" data-pane="connect">
+      <div class="connect">
+        <div class="qr" data-live="qr"></div>
         <div class="urls" data-live="urls"></div>
-        ${virt ? `
-        <fieldset><legend>Display</legend>
-          <div class="row">
-            <input data-f="name" value="${esc(c.name)}" style="width:160px">
-            <select data-f="preset">${presetOptions(c.width, c.height)}</select>
-            <input data-f="width" type="number" value="${c.width}"> ×
-            <input data-f="height" type="number" value="${c.height}">
-            <select data-f="refresh"><option ${c.refresh === 30 ? "selected" : ""}>30</option><option ${c.refresh === 60 ? "selected" : ""}>60</option></select> Hz
-            <label><input data-f="hidpi" type="checkbox" ${c.hidpi ? "checked" : ""}> HiDPI</label>
-            <button data-act="apply">Apply</button>
-          </div>
-        </fieldset>` : ""}
-        <fieldset><legend>Quality</legend>
-          <div class="row">
-            <select data-q="preset">
-              <option value="lowNetwork" ${q.preset === "lowNetwork" ? "selected" : ""}>Low Network (720p30 · 2 Mbps)</option>
-              <option value="balanced" ${q.preset === "balanced" ? "selected" : ""}>Balanced (1080p30 · 5 Mbps)</option>
-              <option value="smooth" ${q.preset === "smooth" ? "selected" : ""}>Smooth (1080p60 · 8 Mbps)</option>
-              <option value="custom" ${q.preset === "custom" ? "selected" : ""}>Custom</option>
-            </select>
-            <label><input data-q="adaptive" type="checkbox" ${q.adaptive ? "checked" : ""}> Adaptive</label>
-            <label>Under pressure keep
-              <select data-q="degradation">
-                <option value="maintainFramerate" ${q.degradation === "maintainFramerate" ? "selected" : ""}>framerate</option>
-                <option value="maintainResolution" ${q.degradation === "maintainResolution" ? "selected" : ""}>resolution</option>
-              </select></label>
-          </div>
-          <div class="row" style="margin-top:8px" ${q.preset === "custom" ? "" : "hidden"}>
-            <label>Scale <input data-q="scale" type="range" min="25" max="100" step="5" value="${Math.round(q.scale * 100)}"><span data-v="scale">${Math.round(q.scale * 100)}%</span></label>
-            <label>FPS <input data-q="fps" type="range" min="15" max="60" step="1" value="${q.fps}"><span data-v="fps">${q.fps}</span></label>
-            <label>Bitrate <input data-q="bitrate" type="range" min="1" max="20" step="0.5" value="${q.bitrateKbps / 1000}"><span data-v="bitrate">${q.bitrateKbps / 1000} Mbps</span></label>
-            <label>Keyframe every <input data-q="kf" type="number" min="0" max="60" value="${q.keyframeIntervalS}"> s <span class="hint">(0 = on demand)</span></label>
-          </div>
-        </fieldset>
-        <div class="stats" data-live="stats" style="margin-top:10px"></div>
-        <div data-live="viewers"></div>
       </div>
+    </div>
+
+    <div class="pane" data-pane="display">
+      ${virt ? `
+      <div class="form">
+        <label class="field"><span>Name</span><input data-f="name" value="${esc(c.name)}"></label>
+        <label class="field"><span>Size</span><select data-f="preset">${presetOptions(c.width, c.height)}</select></label>
+        <div class="field"><span></span><div class="row">
+          <input data-f="width" type="number" value="${c.width}"> × <input data-f="height" type="number" value="${c.height}">
+          <select data-f="refresh"><option value="30" ${c.refresh === 30 ? "selected" : ""}>30 Hz</option><option value="60" ${c.refresh === 60 ? "selected" : ""}>60 Hz</option></select>
+          <label><input data-f="hidpi" type="checkbox" class="switch" ${c.hidpi ? "checked" : ""}> HiDPI</label>
+        </div></div>
+      </div>` : `<p class="muted">This is a physical display; its mode is set in macOS.</p>`}
+      <div class="actions">
+        <button data-act="remove" class="danger small">Remove display</button>
+        ${virt ? `<button data-act="apply" class="primary">Apply</button>` : ""}
+      </div>
+    </div>
+
+    <div class="pane" data-pane="quality">
+      <div class="seg" data-q="preset" data-value="${q.preset}">
+        ${(Object.keys(PRESET_INFO) as Preset[]).map((p) =>
+          `<button data-preset="${p}" class="${p === q.preset ? "active" : ""}"><b>${PRESET_INFO[p][0]}</b><small>${PRESET_INFO[p][1]}</small></button>`).join("")}
+      </div>
+      <div class="custom" ${q.preset === "custom" ? "" : "hidden"}>
+        <label class="slider"><span>Scale</span><input data-q="scale" type="range" min="25" max="100" step="5" value="${Math.round(q.scale * 100)}"><b data-v="scale">${Math.round(q.scale * 100)}%</b></label>
+        <label class="slider"><span>FPS</span><input data-q="fps" type="range" min="15" max="60" step="1" value="${q.fps}"><b data-v="fps">${q.fps}</b></label>
+        <label class="slider"><span>Bitrate</span><input data-q="bitrate" type="range" min="1" max="20" step="0.5" value="${q.bitrateKbps / 1000}"><b data-v="bitrate">${q.bitrateKbps / 1000} Mbps</b></label>
+        <label class="slider"><span>Keyframe</span><input data-q="kf" type="range" min="0" max="10" step="1" value="${q.keyframeIntervalS}"><b data-v="kf">${q.keyframeIntervalS ? q.keyframeIntervalS + " s" : "on demand"}</b></label>
+      </div>
+      <div class="list">
+        <label class="item"><span>Adaptive <em class="hint">adjusts to WiFi conditions</em></span><input data-q="adaptive" type="checkbox" class="switch" ${q.adaptive ? "checked" : ""}></label>
+        <label class="item" ${q.adaptive ? "" : "hidden"}><span>When the network struggles, keep</span>
+          <select data-q="degradation">
+            <option value="maintainFramerate" ${q.degradation === "maintainFramerate" ? "selected" : ""}>Smooth motion</option>
+            <option value="maintainResolution" ${q.degradation === "maintainResolution" ? "selected" : ""}>Sharp image</option>
+          </select></label>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="stats">
+      <div class="stats" data-live="stats"></div>
+      <div data-live="viewers"></div>
     </div>`;
+
+  const showTab = (t: string) => {
+    activeTab.set(c.id, t);
+    card.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+    card.querySelectorAll<HTMLElement>("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== t));
+  };
+  card.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((b) => (b.onclick = () => { showTab(b.dataset.tab!); render(); }));
+  showTab(tab);
 
   const f = <T extends HTMLElement>(n: string) => card.querySelector<T>(`[data-f="${n}"]`)!;
   const qf = <T extends HTMLElement>(n: string) => card.querySelector<T>(`[data-q="${n}"]`)!;
 
   card.querySelector<HTMLButtonElement>('[data-act="toggle"]')!.onclick = () =>
     call("set_enabled", { id: c.id, enabled: !c.enabled }).then(refresh);
-  card.querySelector<HTMLButtonElement>('[data-act="remove"]')!.onclick = () =>
-    call("remove_display", { id: c.id }).then(refresh);
+  const rm = card.querySelector<HTMLButtonElement>('[data-act="remove"]')!;
+  rm.onclick = () => {
+    if (rm.dataset.armed) { call("remove_display", { id: c.id }).then(refresh); return; }
+    rm.dataset.armed = "1";
+    rm.textContent = "Click again to remove";
+    setTimeout(() => { delete rm.dataset.armed; rm.textContent = "Remove display"; }, 3000);
+  };
 
   if (virt) {
     f<HTMLSelectElement>("preset").onchange = (e) => {
@@ -268,7 +301,7 @@ function buildCard(card: HTMLElement, d: DisplayState) {
   }
 
   const readQuality = (): Quality => ({
-    preset: qf<HTMLSelectElement>("preset").value as Preset,
+    preset: qf<HTMLElement>("preset").dataset.value as Preset,
     adaptive: qf<HTMLInputElement>("adaptive").checked,
     degradation: qf<HTMLSelectElement>("degradation").value as Quality["degradation"],
     scale: Number(qf<HTMLInputElement>("scale").value) / 100,
@@ -281,13 +314,18 @@ function buildCard(card: HTMLElement, d: DisplayState) {
     clearTimeout(qTimer);
     qTimer = window.setTimeout(() => call("set_quality", { id: c.id, quality: readQuality() }).then(refresh), 250);
   };
-  card.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-q]").forEach((el) => {
+  card.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((b) => (b.onclick = () => {
+    qf<HTMLElement>("preset").dataset.value = b.dataset.preset;
+    pushQuality();
+  }));
+  card.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input[data-q], select[data-q]").forEach((el) => {
     el.addEventListener("input", () => {
       const v = (n: string, t: string) => { const s = card.querySelector(`[data-v="${n}"]`); if (s) s.textContent = t; };
       const q2 = readQuality();
       v("scale", `${Math.round(q2.scale * 100)}%`);
       v("fps", String(q2.fps));
       v("bitrate", `${q2.bitrateKbps / 1000} Mbps`);
+      v("kf", q2.keyframeIntervalS ? `${q2.keyframeIntervalS} s` : "on demand");
       pushQuality();
     });
   });
@@ -295,87 +333,136 @@ function buildCard(card: HTMLElement, d: DisplayState) {
 
 function updateLive(card: HTMLElement, d: DisplayState) {
   const st = d.status;
+  const viewers = st?.viewers ?? [];
   const pill = card.querySelector<HTMLElement>('[data-live="pill"]')!;
-  let pillText = "idle", cls = "pill";
-  if (!d.config.enabled) pillText = "stopped";
-  else if (!d.online) { pillText = "display offline"; cls += " err"; }
+  let pillText = "ready", cls = "pill";
+  if (!d.config.enabled) pillText = "paused";
+  else if (!d.online) { pillText = "offline"; cls += " err"; }
   else if (st?.error) { pillText = "error"; cls += " err"; }
-  else if (st?.streaming) { pillText = `streaming · ${st.viewers.length} viewer${st.viewers.length === 1 ? "" : "s"}`; cls += " on"; }
-  else if (st && st.viewers.length) pillText = "starting…";
-  else pillText = "waiting for viewer";
+  else if (st?.streaming) { pillText = `live · ${viewers.length}`; cls += " on"; }
+  else if (viewers.length) pillText = "starting…";
   if (d.asleep) pillText += " · asleep";
   pill.textContent = pillText;
   pill.className = cls;
+  pill.title = st?.error ?? "";
+
+  const statsTab = card.querySelector<HTMLElement>('[data-tab="stats"]')!;
+  const label = viewers.length ? `Stats <span class="count">${viewers.length}</span>` : "Stats";
+  if (statsTab.innerHTML !== label) statsTab.innerHTML = label;
 
   const urlKey = d.urls.join(" ");
   const urls = card.querySelector<HTMLElement>('[data-live="urls"]')!;
   if (urls.dataset.key !== urlKey) {
     urls.dataset.key = urlKey;
-    urls.innerHTML = d.urls.length
-      ? d.urls.map((u) => `<a href="#" data-url="${esc(u)}" title="Click to copy">${esc(u)}</a>`).join("") +
-        `<div class="hint">Open on the other device (or scan the QR). Click a URL to copy it.</div>`
-      : `<span class="muted">Connect this Mac to a network to get a viewer URL.</span>`;
-    urls.querySelectorAll<HTMLAnchorElement>("a").forEach((a) => (a.onclick = (e) => {
+    const [main, ...rest] = d.urls;
+    urls.innerHTML = main
+      ? `<span class="hint">Open on your other device</span>
+         <a href="#" class="main-url" data-url="${esc(main)}">${esc(main.replace("http://", ""))}</a>
+         <div class="row"><button class="small" data-copy="${esc(main)}">Copy link</button>
+         ${rest.map((u) => `<a href="#" class="alt-url" data-url="${esc(u)}">${esc(u.replace("http://", ""))}</a>`).join("")}</div>`
+      : `<span class="muted">Connect this Mac to a network to get a link.</span>`;
+    urls.querySelectorAll<HTMLElement>("[data-url], [data-copy]").forEach((a) => (a.onclick = (e) => {
       e.preventDefault();
-      navigator.clipboard?.writeText(a.dataset.url!).then(() => flash(`Copied ${a.dataset.url}`, true)).catch(() => {});
+      const u = a.dataset.url ?? a.dataset.copy!;
+      navigator.clipboard?.writeText(u).then(() => flash(`Copied ${u}`, true)).catch(() => {});
     }));
     card.querySelector<HTMLElement>('[data-live="qr"]')!.innerHTML = d.qr;
   }
 
+  // "Match this device" lives above the tabs so it's visible whichever tab is open.
+  const match = card.querySelector<HTMLElement>('[data-live="match"]')!;
+  const offers = viewers.filter((v) => v.matchSize);
+  const mKey = JSON.stringify(offers.map((v) => [v.peer, v.matchSize]));
+  if (match.dataset.key !== mKey) {
+    match.dataset.key = mKey;
+    match.innerHTML = offers.map((v) => `<div class="match-strip"><span><b>${esc(v.label)}</b> has a different shape</span>
+      <button class="primary small" data-peer="${v.peer}">Match this device</button></div>`).join("");
+    match.querySelectorAll<HTMLButtonElement>("button[data-peer]").forEach((b) => (b.onclick = () =>
+      call("match_viewer", { displayId: d.config.id, peer: Number(b.dataset.peer) }).then(refresh)));
+  }
+
+  if (activeTab.get(d.config.id) !== "stats") return;
+  const kv = (k: string, v: string) => `<div><span>${k}</span><b>${v}</b></div>`;
   const stats = card.querySelector<HTMLElement>('[data-live="stats"]')!;
-  stats.textContent = !st ? "" : [
-    `encode ${st.width}×${st.height} @ ${st.fps} fps · target ${(st.bitrateKbps / 1000).toFixed(1)} Mbps · ${st.highProfile ? "Constrained High" : "Constrained Baseline"}`,
-    st.streaming ? `sent ${st.measuredFps.toFixed(0)} fps · ${(st.measuredKbps / 1000).toFixed(2)} Mbps · encode ${st.encodeMs.toFixed(1)} ms · qualityLimitationReason: ${st.qualityLimitationReason}` : "",
-    st.error ? `error: ${st.error}` : "",
-  ].filter(Boolean).join("\n");
+  stats.innerHTML = !st ? "" : `<div class="kv">
+    ${kv("Encode", `${st.width}×${st.height} · ${st.fps} fps`)}
+    ${kv("Target", `${(st.bitrateKbps / 1000).toFixed(1)} Mbps`)}
+    ${kv("Sent", st.streaming ? `${st.measuredFps.toFixed(0)} fps · ${(st.measuredKbps / 1000).toFixed(2)} Mbps` : "–")}
+    ${kv("Encode time", st.streaming ? `${st.encodeMs.toFixed(1)} ms` : "–")}
+    ${kv("Profile", st.highProfile ? "Constrained High" : "Constrained Baseline")}
+    ${kv("Limited by", st.qualityLimitationReason)}
+  </div>${st.error ? `<p class="err-text">${esc(st.error)}</p>` : ""}`;
 
   const vEl = card.querySelector<HTMLElement>('[data-live="viewers"]')!;
-  const viewers = st?.viewers ?? [];
-  vEl.innerHTML = viewers.map((v) => {
+  vEl.innerHTML = viewers.length ? viewers.map((v) => {
     const vs = (v.stats || {}) as Record<string, unknown>;
-    return `<div class="viewer row">
-      <b>${esc(v.label)}</b>
-      <span class="stats">rtt ${v.rttMs?.toFixed(0) ?? "-"} ms · loss ${v.loss != null ? (v.loss * 100).toFixed(1) : "-"}% · bwe ${v.bweKbps != null ? (v.bweKbps / 1000).toFixed(1) + " Mbps" : "-"}
- viewer: ${vs.fps ?? "-"} fps · ${vs.resolution ?? "-"} · dropped ${vs.framesDropped ?? "-"} · decode ${vs.decodeMs ?? "-"} ms · ${esc(String(vs.decoder ?? ""))}</span>
-      ${v.matchSize ? `<button class="primary" data-peer="${v.peer}">Match this device (${v.matchSize[0]}×${v.matchSize[1]})</button>` : ""}
-    </div>`;
-  }).join("");
-  vEl.querySelectorAll<HTMLButtonElement>("button[data-peer]").forEach((b) => (b.onclick = () =>
-    call("match_viewer", { displayId: d.config.id, peer: Number(b.dataset.peer) }).then(refresh)));
+    return `<div class="viewer"><b>${esc(v.label)}</b><div class="kv">
+      ${kv("RTT", `${v.rttMs?.toFixed(0) ?? "–"} ms`)}
+      ${kv("Loss", `${v.loss != null ? (v.loss * 100).toFixed(1) : "–"} %`)}
+      ${kv("Bandwidth", v.bweKbps != null ? `${(v.bweKbps / 1000).toFixed(1)} Mbps` : "–")}
+      ${kv("Received", `${vs.fps ?? "–"} fps · ${vs.resolution ?? "–"}`)}
+      ${kv("Dropped", String(vs.framesDropped ?? "–"))}
+      ${kv("Decode", `${vs.decodeMs ?? "–"} ms · ${esc(String(vs.decoder ?? ""))}`)}
+    </div></div>`;
+  }).join("") : `<p class="muted">No viewers connected.</p>`;
 }
+
+let addOpen = false;
+let addTab = "virtual";
 
 function renderAdd(s: AppStateT) {
   const el = $("#add");
-  const key = JSON.stringify([s.vdAvailable, s.physical]);
+  const open = addOpen || s.displays.length === 0;
+  const key = JSON.stringify([s.vdAvailable, s.physical, open, addTab]);
   if (el.dataset.key === key) return;
   el.dataset.key = key;
+  if (!open) {
+    el.className = "add-closed";
+    el.innerHTML = `<button id="addOpen" class="add-btn">＋ Add display</button>`;
+    $("#addOpen").onclick = () => { addOpen = true; render(); };
+    return;
+  }
+  el.className = "card";
   el.innerHTML = `
-    <h2>New virtual display</h2>
-    ${s.vdAvailable ? `
-    <div class="row">
-      <input id="nName" value="Extendo ${s.displays.length + 1}" style="width:150px">
-      <select id="nPreset">${PRESETS.map((p, i) => `<option value="${i}">${p.label}</option>`).join("")}</select>
-      <select id="nRefresh"><option>60</option><option>30</option></select> Hz
-      <label><input id="nHidpi" type="checkbox" checked> HiDPI</label>
-      <button id="nCreate" class="primary">Create</button>
-    </div>` : `<p class="muted">Virtual displays aren't available on this macOS. You can still stream a real display.</p>`}
-    ${s.physical.length ? `<h2 style="margin-top:16px">Stream a real display</h2><div class="row">${s.physical.map((p) =>
-      `<button data-phys="${p.id}">${p.builtin ? "Built-in" : "Display " + p.id} (${p.width}×${p.height})</button>`).join("")}</div>` : ""}`;
+    <div class="card-head"><div class="title"><h3>Add display</h3></div>
+      ${s.displays.length ? `<button id="addClose" class="ghost small">Cancel</button>` : ""}</div>
+    ${tabs([["virtual", "Virtual"], ["real", "Real display"]], addTab)}
+    <div class="pane" ${addTab === "virtual" ? "" : "hidden"}>
+      ${s.vdAvailable ? `
+      <div class="form">
+        <label class="field"><span>Name</span><input id="nName" value="Extendo ${s.displays.length + 1}"></label>
+        <label class="field"><span>Size</span><select id="nPreset">${PRESETS.map((p, i) => `<option value="${i}">${p.label}</option>`).join("")}</select></label>
+        <div class="field"><span></span><div class="row">
+          <select id="nRefresh"><option value="60">60 Hz</option><option value="30">30 Hz</option></select>
+          <label><input id="nHidpi" type="checkbox" class="switch" checked> HiDPI</label>
+        </div></div>
+      </div>
+      <div class="actions"><span></span><button id="nCreate" class="primary">Create display</button></div>`
+      : `<p class="muted">Virtual displays aren't available on this macOS.</p>`}
+    </div>
+    <div class="pane" ${addTab === "real" ? "" : "hidden"}>
+      ${s.physical.length ? `<div class="row">${s.physical.map((p) =>
+        `<button data-phys="${p.id}">${p.builtin ? "Built-in" : "Display " + p.id} · ${p.width}×${p.height}</button>`).join("")}</div>`
+        : `<p class="muted">All real displays are already added.</p>`}
+    </div>`;
+  el.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((b) => (b.onclick = () => { addTab = b.dataset.tab!; render(); }));
+  el.querySelector<HTMLButtonElement>("#addClose")?.addEventListener("click", () => { addOpen = false; render(); });
   const create = el.querySelector<HTMLButtonElement>("#nCreate");
   if (create) create.onclick = async () => {
     create.disabled = true;
     const p = PRESETS[Number($<HTMLSelectElement>("#nPreset").value)];
-    await call("create_display", {
+    const ok = await call("create_display", {
       name: $<HTMLInputElement>("#nName").value || "Extendo",
       width: p.w, height: p.h,
       refresh: Number($<HTMLSelectElement>("#nRefresh").value),
       hidpi: $<HTMLInputElement>("#nHidpi").checked,
     });
+    if (ok !== undefined) addOpen = false;
     el.dataset.key = "";
     refresh();
   };
   el.querySelectorAll<HTMLButtonElement>("[data-phys]").forEach((b) => (b.onclick = () =>
-    call("add_physical", { cgId: Number(b.dataset.phys) }).then(refresh)));
+    call("add_physical", { cgId: Number(b.dataset.phys) }).then(() => { addOpen = false; el.dataset.key = ""; refresh(); })));
 }
 
 $("#settingsBtn").onclick = () => { showSettings = !showSettings; render(); };
