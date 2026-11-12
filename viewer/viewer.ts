@@ -9,6 +9,7 @@
   const matchBtn = document.getElementById("match") as HTMLButtonElement;
   const statsBtn = document.getElementById("statsBtn") as HTMLButtonElement;
   const fsBtn = document.getElementById("fs") as HTMLButtonElement;
+  const fsPrompt = document.getElementById("fsPrompt") as HTMLDivElement;
 
   let ws: WebSocket | null = null;
   let pc: RTCPeerConnection | null = null;
@@ -104,6 +105,7 @@
         backoff = 500;
         clearTimeout(disconnectedTimer);
         setMsg("");
+        updateFsPrompt();
       } else if (s === "failed") {
         scheduleReconnect("Connection lost");
       } else if (s === "disconnected") {
@@ -225,6 +227,23 @@
     }
   }
 
+  // Browsers only allow fullscreen from a tap/click, so offer a big button once connected.
+  const isFullscreen = () => !!((document as any).fullscreenElement || (document as any).webkitFullscreenElement);
+  let fsSkipped = false;
+  try { fsSkipped = localStorage.getItem("extendo.stayWindowed") === "1"; } catch { /* ignore */ }
+  function updateFsPrompt() {
+    fsPrompt.hidden = fsSkipped || isFullscreen() || pc?.connectionState !== "connected";
+  }
+  document.addEventListener("fullscreenchange", updateFsPrompt);
+  document.addEventListener("webkitfullscreenchange", updateFsPrompt);
+  (document.getElementById("fsGo") as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); toggleFullscreen(); };
+  (document.getElementById("fsSkip") as HTMLButtonElement).onclick = (e) => {
+    e.stopPropagation();
+    fsSkipped = true;
+    try { localStorage.setItem("extendo.stayWindowed", "1"); } catch { /* ignore */ }
+    updateFsPrompt();
+  };
+
   // ---- wake lock (secure contexts only; on plain http the playing video keeps most browsers awake) ----
   let wakeLock: any = null;
   async function keepAwake() {
@@ -273,7 +292,12 @@
   document.addEventListener("gesturestart", (e) => e.preventDefault());
   document.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
 
-  fsBtn.onclick = (e) => { e.stopPropagation(); toggleFullscreen(); };
+  fsBtn.onclick = (e) => {
+    e.stopPropagation();
+    fsSkipped = false;
+    try { localStorage.removeItem("extendo.stayWindowed"); } catch { /* ignore */ }
+    toggleFullscreen();
+  };
   statsBtn.onclick = (e) => { e.stopPropagation(); toggleStats(); };
   matchBtn.onclick = (e) => {
     e.stopPropagation();

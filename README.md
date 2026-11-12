@@ -86,6 +86,11 @@ unavailable. KDE: System Settings → Power Management → disable screen dimmin
 or run `systemd-inhibit --what=idle sleep infinity`. iPad: Settings → Display & Brightness →
 Auto-Lock → Never while using it.
 
+**Black bars at the sides** – the browser's tabs/address bar take height, so a 3:2 picture no
+longer fits a 3:2 screen. Tap **Fullscreen** (shown after connecting; also double-click or `F`).
+For a permanent "monitor" window on the Surface:
+`chromium --app=http://<mac-ip>:8737/d/<id> --start-fullscreen` (or `--kiosk`), or in Firefox press F11.
+
 **iPad Safari** – add the page to the Home Screen for a chrome-less fullscreen view; double-tap
 toggles fullscreen.
 

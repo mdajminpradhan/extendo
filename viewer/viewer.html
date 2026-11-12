@@ -20,7 +20,11 @@
   body.idle #bar { opacity: 0; pointer-events: none; }
   button { font: inherit; color: #fff; background: rgba(40,40,48,.85); border: 1px solid rgba(255,255,255,.2);
     border-radius: 8px; padding: 8px 12px; }
-  button.primary { background: #2f6bff; border-color: #2f6bff; }
+  button.primary { background: #f59e0b; border-color: #f59e0b; color: #1a1205; font-weight: 600; }
+  #fsPrompt { position: fixed; left: 50%; bottom: 12%; transform: translateX(-50%); display: flex; flex-direction: column;
+    align-items: center; gap: 10px; }
+  button.big { font-size: 20px; padding: 14px 28px; border-radius: 14px; box-shadow: 0 8px 30px rgba(245,158,11,.4); }
+  button.link { background: none; border: 0; color: #bbb; text-decoration: underline; }
   [hidden] { display: none !important; }
   #stats { position: fixed; left: 12px; top: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(0,0,0,.7);
     font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre; pointer-events: none; }
@@ -30,6 +34,10 @@
 <video id="v" autoplay muted playsinline disablepictureinpicture></video>
 <div id="msg">Connecting…</div>
 <pre id="stats" hidden></pre>
+<div id="fsPrompt" hidden>
+  <button id="fsGo" class="primary big">⛶ Fullscreen</button>
+  <button id="fsSkip" class="link">Stay in window</button>
+</div>
 <div id="bar">
   <button id="match" class="primary" hidden>Match this device</button>
   <button id="statsBtn">Stats</button>
