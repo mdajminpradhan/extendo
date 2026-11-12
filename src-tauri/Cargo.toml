@@ -1,0 +1,33 @@
+[package]
+name = "extendo"
+version = "0.1.0"
+description = "Virtual displays streamed to browsers over LAN"
+edition = "2021"
+publish = false
+
+[lib]
+name = "extendo_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+cc = "1"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "ws", "tokio", "json"] }
+str0m = { version = "0.25", default-features = false, features = ["apple-crypto"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std", "env-filter"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+if-addrs = "0.15"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
