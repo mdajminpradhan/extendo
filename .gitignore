@@ -1,0 +1,8 @@
+node_modules/
+dist/
+viewer/dist/
+src-tauri/target/
+src-tauri/gen/
+release/
+*.dmg
+.DS_Store
