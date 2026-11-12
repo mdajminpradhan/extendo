@@ -300,7 +300,7 @@ platforms, Intel Macs, other macOS versions.
    re-encodes the last captured frame. New viewers therefore get a picture immediately.
 6. **Shared encoder per display, `broadcast` channel of 4 frames**: a slow viewer lags, skips
    to the next keyframe (requests one) instead of building latency.
-7. **Adaptive**: every 500 ms, worst viewer's RTCP loss/RTT + TWCC estimate (only while
+7. **Adaptive (revised after first real test)**: str0m BWE is disabled — its pacer throttled sending to an estimate that never grew on a mostly-static desktop (0.1 Mbps → 386 ms RTT, picture dropped to 768×512). Adaptive now uses RTCP loss (> 5 %) and RTT rise over a slowly-tracked baseline (> 2× + 150 ms), needs 1 s of sustained congestion, cuts bitrate 20 % per 1.5 s to a 40 % floor, and only then (after 3 s at the floor) steps resolution/fps. Recovery restores resolution first, then bitrate.
    `can_probe`) → −25 % bitrate on congestion (loss > 5 %, RTT > 150 ms, or BWE < 60 % of
    target), floor at 35 % of the preset, then step resolution (85/70/55/40 %) or framerate
    (45/30/20/15) per degradation preference; recover +10 % every 2 s after 4 s clean.
@@ -324,3 +324,5 @@ platforms, Intel Macs, other macOS versions.
 13. **Not verified on this machine**: real capture (needs the user to grant Screen Recording to
     Extendo) and real browsers on the Surface/iPad (no second device here; headless Chromium on
     macOS gathers no ICE candidates without Local Network permission).
+14. **Static-frame refinement**: when the screen stops changing, the last frame is re-encoded up
+    to 4 times (every 200 ms) so text sharpens instead of freezing on a soft motion frame.

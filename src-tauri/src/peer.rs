@@ -2,7 +2,6 @@
 use crate::streamer::{Ctrl, Frame};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
-use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::SdpOffer;
 use str0m::format::Codec;
 use str0m::media::{MediaTime, Mid};
@@ -26,12 +25,14 @@ pub struct NewPeer {
 }
 
 /// Accept the browser's offer. `local_ip` is our address on the viewer's network.
-pub async fn create(local_ip: IpAddr, offer_sdp: &str, initial_kbps: u32) -> Result<NewPeer, String> {
+pub async fn create(local_ip: IpAddr, offer_sdp: &str) -> Result<NewPeer, String> {
     let offer = SdpOffer::from_sdp_string(offer_sdp).map_err(|e| format!("bad offer: {e}"))?;
     let high = offer_sdp.lines().any(|l| (l.contains("profile-level-id=640c") || l.contains("profile-level-id=6400")) && l.contains("packetization-mode=1"));
     let mut cfg = RtcConfig::new()
         .clear_codecs()
-        .enable_bwe(Some(Bitrate::kbps(initial_kbps as u64)))
+        // No str0m BWE: its pacer throttles to the estimate, and a mostly-static desktop never
+        // sends enough to grow it, so frames queued up (hundreds of ms of lag). Adaptive quality
+        // runs on RTCP loss/RTT instead (see streamer::adapt).
         .set_stats_interval(Some(Duration::from_secs(1)));
     cfg.codec_config().add_h264(108.into(), Some(109.into()), true, PROFILE_BASELINE);
     cfg.codec_config().add_h264(112.into(), Some(113.into()), true, PROFILE_CONSTRAINED_HIGH);
@@ -71,7 +72,7 @@ pub async fn run(
     let mut pts: [Option<str0m::media::Pt>; 2] = [None, None];
     let mut connected = false;
     let mut need_key = true;
-    let mut net = (None::<u32>, None::<f32>, None::<f32>);
+    let mut net = (None::<u32>, None::<f32>, None::<f32>); // (bwe, loss, rtt)
     let mut report = tokio::time::interval(Duration::from_secs(1));
 
     'outer: loop {
@@ -100,9 +101,6 @@ pub async fn run(
                     }
                     Event::KeyframeRequest(_) => {
                         let _ = ctrl.send(Ctrl::Keyframe);
-                    }
-                    Event::EgressBitrateEstimate(BweKind::Twcc { estimate, can_probe: true }) => {
-                        net.0 = Some((estimate.as_u64() / 1000) as u32);
                     }
                     Event::MediaEgressStats(s) => {
                         if let Some(l) = s.loss {
@@ -197,7 +195,7 @@ mod tests {
         api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
         let (offer, pending) = api.apply().unwrap();
 
-        let p = create("127.0.0.1".parse().unwrap(), &offer.to_sdp_string(), 2000).await.unwrap();
+        let p = create("127.0.0.1".parse().unwrap(), &offer.to_sdp_string()).await.unwrap();
         let answer = str0m::change::SdpAnswer::from_sdp_string(&p.answer).unwrap();
         client.sdp_api().accept_answer(pending, answer).unwrap();
 

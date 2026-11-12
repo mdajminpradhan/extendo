@@ -118,8 +118,7 @@ async fn session(app: Arc<App>, id: String, addr: SocketAddr, mut socket: WebSoc
                         let Some((key, label, screen)) = hello.clone() else { continue };
                         let sdp = v.get("sdp").and_then(Value::as_str).unwrap_or("");
                         let local_ip = crate::net::local_ip_for(addr.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-                        let kbps = app.display_cfg(&id).map(|d| d.quality.target().bitrate_kbps).unwrap_or(5000);
-                        match peer::create(local_ip, sdp, kbps).await {
+                        match peer::create(local_ip, sdp).await {
                             Ok(p) => {
                                 if joined { let _ = streamer.tx.send(Ctrl::Leave { peer: peer_id }); }
                                 let _ = out_tx.send(json!({"type":"answer","sdp":p.answer}).to_string());

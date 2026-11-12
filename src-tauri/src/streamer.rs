@@ -121,6 +121,11 @@ struct Adaptive {
     fps_step: usize,
     clean_since: Instant,
     last_change: Instant,
+    /// Since when we've been congested while already at the bitrate floor.
+    floor_since: Option<Instant>,
+    /// Slowly-rising minimum RTT: the link's normal latency (WiFi power save can make it high).
+    base_rtt: Option<f32>,
+    congested_ticks: u32,
     reason: &'static str,
 }
 
@@ -205,6 +210,9 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
         fps_step: 0,
         clean_since: Instant::now(),
         last_change: Instant::now(),
+        floor_since: None,
+        base_rtt: None,
+        congested_ticks: 0,
         reason: "none",
     };
     let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -398,53 +406,62 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
     }
 }
 
-/// Lower bitrate quickly on loss/RTT, raise slowly when clean; step resolution or
-/// framerate (per degradation preference) when bitrate alone isn't enough.
+/// Lower bitrate on sustained loss or an RTT rise well above the link's baseline; raise it
+/// slowly when clean. Resolution/framerate only step down after 3 s of congestion at the
+/// bitrate floor, so a brief WiFi hiccup never makes the picture blurry.
 fn adapt(a: &mut Adaptive, d: &DisplayCfg, peers: &BTreeMap<u64, PeerState>) {
     let t = d.quality.target();
     let max = t.bitrate_kbps;
-    let floor = (max * 35 / 100).max(800);
+    let floor = (max * 40 / 100).max(1000);
     let loss = peers.values().filter_map(|p| p.info.loss).fold(0f32, f32::max);
-    let rtt = peers.values().filter_map(|p| p.info.rtt_ms).fold(0f32, f32::max);
-    let bwe = peers.values().filter_map(|p| p.info.bwe_kbps).min();
+    let rtt = peers.values().filter_map(|p| p.info.rtt_ms).fold(None, |m: Option<f32>, r| Some(m.map_or(r, |m| m.max(r))));
     let now = Instant::now();
-    let congested = loss > 0.05 || rtt > 150.0 || bwe.is_some_and(|b| b < a.kbps * 6 / 10);
-    if congested {
+
+    let mut rtt_bad = false;
+    if let Some(r) = rtt {
+        let base = a.base_rtt.map_or(r, |b| if r < b { r } else { b + (r - b) * 0.01 });
+        a.base_rtt = Some(base);
+        rtt_bad = r > base * 2.0 + 150.0;
+    }
+    a.congested_ticks = if loss > 0.05 || rtt_bad { a.congested_ticks + 1 } else { 0 };
+    // Require two consecutive bad samples (1 s) before reacting.
+    if a.congested_ticks >= 2 {
         a.clean_since = now;
         a.reason = "bandwidth";
-        if now.duration_since(a.last_change) < Duration::from_millis(1000) {
+        if now.duration_since(a.last_change) < Duration::from_millis(1500) {
             return;
         }
-        let mut next = a.kbps * 3 / 4;
-        if let Some(b) = bwe {
-            next = next.min(b * 9 / 10);
-        }
-        if next < floor {
-            next = floor;
-            match d.quality.degradation {
-                Degradation::MaintainFramerate if a.res_step + 1 < RES_LADDER.len() => a.res_step += 1,
-                Degradation::MaintainResolution => {
-                    // Skip ladder rungs that wouldn't lower the current framerate.
-                    let cur = t.fps.min(FPS_LADDER[a.fps_step]);
-                    while a.fps_step + 1 < FPS_LADDER.len() && FPS_LADDER[a.fps_step] >= cur {
-                        a.fps_step += 1;
+        if a.kbps > floor {
+            a.kbps = (a.kbps * 4 / 5).max(floor);
+            a.floor_since = None;
+        } else {
+            let since = *a.floor_since.get_or_insert(now);
+            if now.duration_since(since) >= Duration::from_secs(3) {
+                match d.quality.degradation {
+                    Degradation::MaintainFramerate if a.res_step + 1 < RES_LADDER.len() => a.res_step += 1,
+                    Degradation::MaintainResolution => {
+                        // Skip ladder rungs that wouldn't lower the current framerate.
+                        let cur = t.fps.min(FPS_LADDER[a.fps_step]);
+                        while a.fps_step + 1 < FPS_LADDER.len() && FPS_LADDER[a.fps_step] >= cur {
+                            a.fps_step += 1;
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
+                a.floor_since = Some(now);
             }
         }
-        a.kbps = next;
         a.last_change = now;
-    } else if now.duration_since(a.clean_since) > Duration::from_secs(4) && now.duration_since(a.last_change) > Duration::from_secs(2) {
-        if a.kbps < max {
-            a.kbps = (a.kbps * 11 / 10 + 100).min(max);
-            a.last_change = now;
-        } else if a.res_step > 0 || a.fps_step > 0 {
+    } else if a.congested_ticks == 0 && now.duration_since(a.clean_since) > Duration::from_secs(3) && now.duration_since(a.last_change) > Duration::from_secs(2) {
+        a.floor_since = None;
+        if a.res_step > 0 || a.fps_step > 0 {
+            // Restore sharpness first; it matters most for desktop text.
             a.res_step = a.res_step.saturating_sub(1);
             a.fps_step = a.fps_step.saturating_sub(1);
-            a.last_change = now;
-            a.clean_since = now;
+        } else if a.kbps < max {
+            a.kbps = (a.kbps * 5 / 4 + 200).min(max);
         }
+        a.last_change = now;
         if a.kbps >= max && a.res_step == 0 && a.fps_step == 0 {
             a.reason = "none";
         }

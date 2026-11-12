@@ -249,6 +249,8 @@ static void emit_annexb(CMSampleBufferRef sb, ext_frame_cb cb, void *ctx, uint32
     void *_ctx;
     CVPixelBufferRef _last;
     uint64_t _lastEncodeUs;
+    uint64_t _lastCaptureUs;
+    int _refines;
     atomic_bool _forceKey;
     bool _stopped;
 }
@@ -405,7 +407,23 @@ static void emit_annexb(CMSampleBufferRef sb, ext_frame_cb cb, void *ctx, uint32
     if (!pb) return;
     if (_last) CVPixelBufferRelease(_last);
     _last = CVPixelBufferRetain(pb);
+    _lastCaptureUs = now_us();
+    _refines = 0;
     [self encode:pb pts:CMSampleBufferGetPresentationTimeStamp(sb)];
+    [self scheduleRefine];
+}
+
+// ScreenCaptureKit stops delivering frames when the screen is static, which would freeze the
+// viewer on a frame encoded during motion (often soft). Re-encode the still frame a few times
+// so the low-latency encoder refines it to full sharpness.
+- (void)scheduleRefine {
+    uint64_t stamp = _lastCaptureUs;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), _queue, ^{
+        if (self->_stopped || !self->_last || self->_lastCaptureUs != stamp || self->_refines >= 4) return;
+        self->_refines++;
+        [self encode:self->_last pts:CMTimeMake((int64_t)now_us(), 1000000)];
+        [self scheduleRefine];
+    });
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {

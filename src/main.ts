@@ -226,11 +226,11 @@ function buildCard(card: HTMLElement, d: DisplayState) {
           <input data-f="width" type="number" value="${c.width}"> × <input data-f="height" type="number" value="${c.height}">
           <select data-f="refresh"><option value="30" ${c.refresh === 30 ? "selected" : ""}>30 Hz</option><option value="60" ${c.refresh === 60 ? "selected" : ""}>60 Hz</option></select>
           <label><input data-f="hidpi" type="checkbox" class="switch" ${c.hidpi ? "checked" : ""}> HiDPI</label>
+          <button data-act="apply" class="primary">Apply</button>
         </div></div>
       </div>` : `<p class="muted">This is a physical display; its mode is set in macOS.</p>`}
       <div class="actions">
         <button data-act="remove" class="danger small">Remove display</button>
-        ${virt ? `<button data-act="apply" class="primary">Apply</button>` : ""}
       </div>
     </div>
 
