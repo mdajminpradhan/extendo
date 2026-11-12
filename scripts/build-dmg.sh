@@ -9,11 +9,12 @@ KC="$HOME/Library/Keychains/extendo-signing.keychain-db"
 bash scripts/setup-signing.sh
 security unlock-keychain -p extendo "$KC"
 
-npx tauri build --bundles app --target aarch64-apple-darwin
+[ "${SKIP_BUILD:-}" = 1 ] || npx tauri build --bundles app --target aarch64-apple-darwin
 APP="$ROOT/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Extendo.app"
 
 # The self-signed cert is untrusted by design, so sign by its SHA-1 hash.
-HASH=$(security find-identity -p codesigning "$KC" | awk -v n="\"$NAME\"" '$3==n {print $2; exit}')
+HASH=$(security find-identity -p codesigning "$KC" | grep -F "\"$NAME\"" | head -1 | awk '{print $2}')
+[ -n "$HASH" ] || { echo "signing identity not found"; exit 1; }
 codesign --force --deep --timestamp=none -s "$HASH" "$APP"
 codesign --verify --deep --strict "$APP"
 codesign -dr - "$APP" 2>&1 | tail -1
