@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "None",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "outDir": "dist",
+    "removeComments": true,
+    "skipLibCheck": true
+  },
+  "files": ["viewer.ts"]
+}
