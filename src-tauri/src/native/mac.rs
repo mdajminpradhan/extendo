@@ -1,17 +1,9 @@
 //! Safe wrappers over the Objective-C bridge (native/bridge.h).
-use serde::Deserialize;
+use super::{OnlineDisplay, StreamConfig, StreamSink};
 use std::ffi::{c_char, c_void, CStr, CString};
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StreamConfig {
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub bitrate_bps: u32,
-    pub keyframe_interval_s: u32,
-    pub high_profile: bool,
-}
+/// "HiDPI" displays are backed by twice their logical size in pixels.
+pub const HIDPI: bool = true;
 
 type FrameCb = extern "C" fn(*mut c_void, *const u8, usize, i64, bool, u32);
 type EventCb = extern "C" fn(*mut c_void, i32, *const c_char);
@@ -50,14 +42,19 @@ pub fn vd_available() -> bool {
     unsafe { ext_vd_available() }
 }
 
-pub fn vd_create(name: &str, serial: u32, w: u32, h: u32, refresh: u32, hidpi: bool) -> Option<u32> {
-    let name = CString::new(name.replace('\0', "")).ok()?;
+pub fn vd_create(name: &str, serial: u32, w: u32, h: u32, refresh: u32, hidpi: bool) -> Result<u32, String> {
+    let name = CString::new(name.replace('\0', "")).map_err(|e| e.to_string())?;
     let id = unsafe { ext_vd_create(name.as_ptr(), serial, w, h, refresh, hidpi) };
-    (id != 0).then_some(id)
+    if id == 0 { Err("macOS refused to create the display".into()) } else { Ok(id) }
 }
 
 pub fn vd_apply(id: u32, w: u32, h: u32, refresh: u32, hidpi: bool) -> bool {
     unsafe { ext_vd_apply(id, w, h, refresh, hidpi) }
+}
+
+/// macOS keeps virtual displays alive for as long as the process runs.
+pub fn vd_keep(_id: u32) -> bool {
+    true
 }
 
 pub fn vd_destroy(id: u32) {
@@ -66,22 +63,6 @@ pub fn vd_destroy(id: u32) {
 
 pub fn vd_destroy_all() {
     unsafe { ext_vd_destroy_all() }
-}
-
-#[derive(Deserialize, Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OnlineDisplay {
-    pub id: u32,
-    pub width: u32,
-    pub height: u32,
-    pub pixel_width: u32,
-    pub pixel_height: u32,
-    pub refresh: f64,
-    pub builtin: bool,
-    pub main: bool,
-    pub asleep: bool,
-    #[serde(rename = "virtual")]
-    pub is_virtual: bool,
 }
 
 pub fn list_displays() -> Vec<OnlineDisplay> {
@@ -120,12 +101,6 @@ pub fn login_item_status() -> i32 {
 
 pub fn login_item_set(enabled: bool) -> bool {
     unsafe { ext_login_item_set(enabled) }
-}
-
-/// Receives encoder output and errors. Called from native threads.
-pub trait StreamSink: Send + Sync + 'static {
-    fn frame(&self, data: &[u8], pts_us: i64, keyframe: bool, encode_us: u32);
-    fn error(&self, msg: String);
 }
 
 extern "C" fn on_frame(ctx: *mut c_void, data: *const u8, len: usize, pts_us: i64, key: bool, enc_us: u32) {

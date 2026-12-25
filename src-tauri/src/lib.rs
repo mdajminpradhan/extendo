@@ -13,7 +13,7 @@ use state::{lock, App};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, State, WindowEvent};
 use tracing::info;
 
@@ -34,6 +34,7 @@ fn get_state(app: AppState) -> Value {
             let status = app.streamer(&d.id).map(|s| serde_json::to_value(&*lock(&s.status)).unwrap_or(Value::Null));
             json!({
                 "config": d,
+                "slot": d.slot,
                 "cgId": cg,
                 "online": od.is_some(),
                 "asleep": od.map(|o| o.asleep).unwrap_or(false),
@@ -51,6 +52,9 @@ fn get_state(app: AppState) -> Value {
     json!({
         "permission": native::screen_permission(),
         "vdAvailable": native::vd_available(),
+        "platform": std::env::consts::OS,
+        "version": env!("CARGO_PKG_VERSION"),
+        "driverProblem": driver_problem(),
         "hostname": lock(&app.hostname).clone(),
         "ips": lock(&app.ips).clone(),
         "port": app.port.load(Ordering::Relaxed),
@@ -59,8 +63,36 @@ fn get_state(app: AppState) -> Value {
         "errors": errors,
         "displays": displays,
         "physical": physical,
-        "logDir": app.store.path.parent().map(|_| log_dir().display().to_string()),
+        "logDir": log_dir().display().to_string(),
     })
+}
+
+/// Why the display driver can't be installed here (Windows only).
+fn driver_problem() -> Option<String> {
+    #[cfg(windows)]
+    return native::setup::unsupported();
+    #[cfg(not(windows))]
+    None
+}
+
+/// Windows: install or repair the display driver, then bring the displays back.
+#[tauri::command(async)]
+fn install_driver(app: AppState) -> Result<(), String> {
+    #[cfg(windows)]
+    native::setup::run_elevated()?;
+    let ids: Vec<String> = lock(&app.cfg).displays.iter().map(|d| d.id.clone()).collect();
+    app.maintain();
+    for id in ids {
+        if let Err(e) = app.turn_on(&id) {
+            app.report_error(e);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn turn_on(app: AppState, id: String) -> Result<(), String> {
+    app.turn_on(&id)
 }
 
 #[tauri::command(async)]
@@ -131,6 +163,22 @@ fn open_url(url: String) {
     }
 }
 
+#[cfg(windows)]
+fn log_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Extendo").join("logs")
+}
+
+#[cfg(windows)]
+pub fn windows_cli() -> Option<i32> {
+    native::setup::cli()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn log_dir() -> std::path::PathBuf {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(".local/state/extendo")
+}
+
+#[cfg(target_os = "macos")]
 fn log_dir() -> std::path::PathBuf {
     std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join("Library/Logs/Extendo")
 }
@@ -145,12 +193,19 @@ fn show_main(app: &tauri::AppHandle) {
 
 pub fn run() {
     logging::init(&log_dir());
-    info!(version = env!("CARGO_PKG_VERSION"), "Extendo starting");
+    info!(version = env!("CARGO_PKG_VERSION"), arch = std::env::consts::ARCH, "Extendo starting");
+    std::panic::set_hook(Box::new(|p| tracing::error!(panic = %p, "Extendo crashed")));
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Starting Extendo again brings the running one to the front.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)));
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             get_state,
             create_display,
+            install_driver,
+            turn_on,
             update_display,
             remove_display,
             set_enabled,
@@ -167,8 +222,19 @@ pub fn run() {
         .setup(|tauri_app| {
             let dir = tauri_app.path().app_data_dir()?;
             let app = App::new(config::Store::new(&dir));
-            app.restore();
             tauri_app.manage(app.clone());
+            // Windows can take seconds to bring up a display; don't keep the window waiting.
+            #[cfg(windows)]
+            std::thread::spawn({
+                let app = app.clone();
+                move || app.restore()
+            });
+            #[cfg(not(windows))]
+            app.restore();
+            // The window starts hidden so that a login start stays out of the way.
+            if !std::env::args().any(|a| a == "--hidden") {
+                show_main(tauri_app.handle());
+            }
 
             let a2 = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -178,17 +244,34 @@ pub fn run() {
                 let mut t = tokio::time::interval(std::time::Duration::from_secs(5));
                 loop {
                     t.tick().await;
-                    a2.refresh_network();
+                    let a3 = a2.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        a3.refresh_network();
+                        a3.maintain();
+                    })
+                    .await;
                 }
             });
 
             let open = MenuItem::with_id(tauri_app, "open", "Open Extendo", true, None::<&str>)?;
             let quit = MenuItem::with_id(tauri_app, "quit", "Quit Extendo", true, Some("CmdOrCtrl+Q"))?;
             let menu = Menu::with_items(tauri_app, &[&open, &PredefinedMenuItem::separator(tauri_app)?, &quit])?;
+            #[cfg(target_os = "macos")]
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+            #[cfg(not(target_os = "macos"))]
+            let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
             TrayIconBuilder::with_id("tray")
                 .icon(icon)
-                .icon_as_template(true)
+                .icon_as_template(cfg!(target_os = "macos"))
+                // Windows users expect a click to open the app, and a right click to show the menu.
+                .show_menu_on_left_click(!cfg!(windows))
+                .on_tray_icon_event(|tray, e| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        if cfg!(windows) {
+                            show_main(tray.app_handle());
+                        }
+                    }
+                })
                 .tooltip("Extendo")
                 .menu(&menu)
                 .on_menu_event(|app, e| match e.id().as_ref() {
@@ -215,6 +298,7 @@ pub fn run() {
                 a.shutdown();
             }
         }
+        #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(handle),
         _ => {}
     });

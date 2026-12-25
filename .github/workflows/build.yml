@@ -26,3 +26,77 @@ jobs:
         with:
           name: driver-${{ matrix.arch }}
           path: out
+
+  windows:
+    name: Windows (${{ matrix.name }})
+    needs: driver
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x64, os: windows-2022, target: x86_64-pc-windows-msvc, driver: driver-x64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri, key: "${{ matrix.target }}" }
+      - run: choco install nasm -y --no-progress && echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        if: matrix.driver
+        with: { name: "${{ matrix.driver }}", path: src-tauri/driver }
+      - run: npm run build
+      - run: cargo test --release --target ${{ matrix.target }}
+        working-directory: src-tauri
+      - run: npx tauri build --bundles nsis --target ${{ matrix.target }} ${{ matrix.driver && '--config src-tauri/windows/driver.conf.json' || '' }}
+      - run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe out/Extendo-windows-${{ matrix.name }}-setup.exe
+          Get-ChildItem out
+      - uses: actions/upload-artifact@v4
+        with: { name: "windows-${{ matrix.name }}", path: out }
+
+  windows-test:
+    name: Test on ${{ matrix.os }}
+    needs: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: windows-x64, path: dl }
+      - run: npm install --no-save --ignore-scripts playwright-core
+      - name: Install
+        run: |
+          $p = Start-Process dl/Extendo-windows-x64-setup.exe /S -Wait -PassThru
+          "exit code $($p.ExitCode)"
+          Get-Content C:\ProgramData\Extendo\setup.log
+          pnputil /enum-devices /class Display
+          netsh advfirewall firewall show rule name=Extendo
+          if ($p.ExitCode) { exit 1 }
+      - run: node tests/windows-e2e.mjs "C:\Program Files\Extendo\extendo.exe"
+      - name: Uninstall leaves nothing behind
+        run: |
+          Start-Process "C:\Program Files\Extendo\uninstall.exe" /S -Wait
+          Start-Sleep 8
+          Get-Content C:\ProgramData\Extendo\setup.log
+          if (pnputil /enum-drivers | Select-String SudoVDA) { throw "driver still installed" }
+          if (Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | ? Subject -match Extendo) { throw "certificate still installed" }
+          if (Test-Path "C:\Program Files\Extendo\extendo.exe") { throw "app still installed" }
+      - name: Logs
+        if: always()
+        run: |
+          Get-ChildItem "$env:LOCALAPPDATA\Extendo\logs" -ErrorAction SilentlyContinue | % { Get-Content $_.FullName -Tail 150 }
+          Get-Content C:\Windows\INF\setupapi.dev.log -Tail 60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "e2e-${{ matrix.os }}", path: e2e-out }

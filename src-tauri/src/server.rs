@@ -3,8 +3,9 @@ use crate::peer;
 use crate::state::{lock, App};
 use crate::streamer::{Ctrl, Screen};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Path, State};
-use axum::http::header;
+use axum::extract::{ConnectInfo, Path, Request, State};
+use axum::http::{header, StatusCode};
+use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -43,8 +44,13 @@ pub async fn start(app: Arc<App>) -> Result<u16, String> {
     app.port.store(port, Ordering::Relaxed);
     let router = Router::new()
         .route("/", get(index))
+        .route("/{slot}", get(viewer))
+        .route("/favicon.ico", get(|| icon(include_bytes!("../icons/32x32.png"))))
+        .route("/icon.png", get(|| icon(include_bytes!("../icons/128x128@2x.png"))))
         .route("/d/{id}", get(viewer))
+        .route("/ws", get(ws_only))
         .route("/ws/{id}", get(ws))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app);
     tauri::async_runtime::spawn(async move {
         if let Err(e) = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
@@ -55,28 +61,70 @@ pub async fn start(app: Arc<App>) -> Result<u16, String> {
     Ok(port)
 }
 
-async fn index(State(app): State<Arc<App>>) -> Html<String> {
+/// Host names this server is reached by. Anything else is another website pointing its own name
+/// at our address (DNS rebinding) to get at the screen.
+fn host_allowed(host: &str, own: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((n, port)) if port.bytes().all(|b| b.is_ascii_digit()) && !n.ends_with(':') => n,
+        _ => host,
+    };
+    let name = name.trim_matches(['[', ']']).to_ascii_lowercase();
+    name.parse::<IpAddr>().is_ok()
+        || name == "localhost"
+        || name.ends_with(".local")
+        // Plain computer names, and names handed out by routers ("pc.lan", "pc.fritz.box").
+        || !name.is_empty() && own.trim_end_matches(".local").eq_ignore_ascii_case(name.split('.').next().unwrap_or(""))
+}
+
+async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let text = |v: Option<&header::HeaderValue>| v.and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let host = text(req.headers().get(header::HOST));
+    let own = lock(&app.hostname).clone();
+    if !host_allowed(&host, &own) {
+        warn!(%host, "request for an unknown host name refused");
+        return (StatusCode::FORBIDDEN, "Open Extendo by the address shown in the app.").into_response();
+    }
+    // Browsers let any website open a WebSocket to us; only our own page may.
+    let origin = text(req.headers().get(header::ORIGIN));
+    if !origin.is_empty() && origin.split_once("://").map(|o| o.1) != Some(host.as_str()) {
+        warn!(%origin, "cross-site request refused");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(req).await
+}
+
+async fn index(State(app): State<Arc<App>>) -> Response {
+    let single = lock(&app.cfg).displays.len() == 1;
+    if single {
+        return viewer(Path(String::new())).await;
+    }
     let items: String = lock(&app.cfg)
         .displays
         .iter()
-        .map(|d| format!("<li><a href=\"/d/{}\">{}</a> <small>{}×{}</small></li>", d.id, html_escape(&d.name), d.width, d.height))
+        .map(|d| format!("<a href=\"/{}\"><b>{}</b><span>{} · {}×{}</span></a>", d.slot, d.slot, html_escape(&d.name), d.width, d.height))
         .collect();
-    Html(format!(
-        "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Extendo</title>\
-         <body style=\"font:16px system-ui;background:#111;color:#eee;padding:24px\"><h1>Extendo displays</h1><ul>{items}</ul>"
-    ))
+    let body = if items.is_empty() { "<p>No displays yet. Add one in the Extendo app, then reload this page.</p>".into() } else { items };
+    ([(header::CACHE_CONTROL, "no-store")], Html(include_str!("../../viewer/index.html").replace("<!--DISPLAYS-->", &body))).into_response()
 }
 
 fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+async fn icon(png: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")], png).into_response()
 }
 
 async fn viewer(Path(_id): Path<String>) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Html(viewer_html())).into_response()
 }
 
+async fn ws_only(ws: WebSocketUpgrade, app: State<Arc<App>>, addr: ConnectInfo<SocketAddr>) -> Response {
+    self::ws(ws, Path(String::new()), app, addr).await
+}
+
 async fn ws(ws: WebSocketUpgrade, Path(id): Path<String>, State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
-    ws.on_upgrade(move |socket| session(app, id, addr, socket))
+    ws.max_message_size(256 * 1024).on_upgrade(move |socket| session(app, id, addr, socket))
 }
 
 fn parse_screen(v: &Value) -> Screen {
@@ -86,8 +134,9 @@ fn parse_screen(v: &Value) -> Screen {
 
 async fn session(app: Arc<App>, id: String, addr: SocketAddr, mut socket: WebSocket) {
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
-    let Some(streamer) = app.streamer(&id) else {
-        let _ = socket.send(Message::Text(json!({"type":"error","fatal":true,"text":"Unknown display. Check the URL in the Extendo app."}).to_string().into())).await;
+    let found = lock(&app.cfg).resolve(&id).map(|d| d.id.clone());
+    let Some((id, streamer)) = found.and_then(|id| app.streamer(&id).map(|s| (id, s))) else {
+        let _ = socket.send(Message::Text(json!({"type":"error","fatal":true,"text":"This display doesn't exist any more. Check the address in the Extendo app."}).to_string().into())).await;
         return;
     };
     let peer_id = app.next_peer_id();
@@ -155,4 +204,20 @@ async fn session(app: Arc<App>, id: String, addr: SocketAddr, mut socket: WebSoc
     }
     drop(close_tx);
     info!(peer = peer_id, "viewer websocket closed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_local_host_names_are_served() {
+        for ok in ["192.168.1.5:8737", "192.168.1.5", "[fe80::1]:8737", "localhost:8737", "my-pc.local:8737", "My-PC:8737", "my-pc.fritz.box:8737"] {
+            assert!(host_allowed(ok, "my-pc.local"), "{ok}");
+        }
+        for bad in ["evil.com", "evil.com:8737", "192.168.1.5.nip.io:8737", "", "my-pc-evil.com"] {
+            assert!(!host_allowed(bad, "my-pc.local"), "{bad}");
+        }
+        assert!(!host_allowed("", ""));
+    }
 }

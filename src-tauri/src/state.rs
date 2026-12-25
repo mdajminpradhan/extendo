@@ -34,6 +34,8 @@ pub struct App {
     pub errors: Mutex<VecDeque<ErrorEntry>>,
     pub peer_seq: AtomicU64,
     pub qr_cache: Mutex<HashMap<String, String>>,
+    /// Held while displays are created, changed or removed, so those steps never overlap.
+    ops: Mutex<()>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -50,6 +52,15 @@ pub fn random_id() -> String {
     format!("{:08x}", h.finish() as u32)
 }
 
+/// Pixels per logical unit of a virtual display.
+fn px_scale(d: &DisplayCfg) -> u32 {
+    if d.hidpi && native::HIDPI {
+        2
+    } else {
+        1
+    }
+}
+
 impl App {
     pub fn new(store: Store) -> Arc<App> {
         let loaded = store.load();
@@ -63,6 +74,7 @@ impl App {
             errors: Mutex::new(VecDeque::new()),
             peer_seq: AtomicU64::new(1),
             qr_cache: Mutex::new(HashMap::new()),
+            ops: Mutex::new(()),
         });
         if let Some(w) = loaded.warning {
             app.report_error(w);
@@ -74,6 +86,9 @@ impl App {
         let msg = msg.into();
         error!(%msg, "surfaced error");
         let mut e = lock(&self.errors);
+        if e.back().is_some_and(|l| l.msg == msg) {
+            return;
+        }
         e.push_back(ErrorEntry { ts: now_secs(), msg });
         while e.len() > 20 {
             e.pop_front();
@@ -107,7 +122,7 @@ impl App {
     pub fn pixel_size(&self, cfg: &DisplayCfg) -> (u32, u32) {
         match cfg.kind {
             DisplayKind::Virtual => {
-                let s = if cfg.hidpi { 2 } else { 1 };
+                let s = px_scale(cfg);
                 (cfg.width * s, cfg.height * s)
             }
             DisplayKind::Physical => native::list_displays()
@@ -118,27 +133,22 @@ impl App {
         }
     }
 
-    /// Create the macOS virtual display for a config entry (or resolve the physical one).
-    fn materialize(&self, cfg: &DisplayCfg) -> Option<u32> {
+    /// Create the virtual display for a config entry (or resolve the physical one).
+    fn materialize(&self, cfg: &DisplayCfg) -> Result<u32, String> {
         match cfg.kind {
             DisplayKind::Virtual => {
-                let id = native::vd_create(&cfg.name, cfg.serial, cfg.width, cfg.height, cfg.refresh, cfg.hidpi);
-                if id.is_none() {
-                    self.report_error(format!("Could not create virtual display \"{}\"", cfg.name));
-                } else {
-                    info!(name = %cfg.name, cg = ?id, w = cfg.width, h = cfg.height, "virtual display created");
-                }
-                id
+                let id = native::vd_create(&cfg.name, cfg.serial, cfg.width, cfg.height, cfg.refresh, cfg.hidpi)?;
+                info!(name = %cfg.name, id, w = cfg.width, h = cfg.height, "virtual display created");
+                Ok(id)
             }
             DisplayKind::Physical => {
-                native::list_displays().iter().any(|d| d.id == cfg.physical_id).then_some(cfg.physical_id)
+                native::list_displays().iter().any(|d| d.id == cfg.physical_id).then_some(cfg.physical_id).ok_or_else(|| "it is not connected".into())
             }
         }
     }
 
-    fn register(self: &Arc<Self>, cfg: &DisplayCfg, create: bool) {
-        let cg_id = if create { self.materialize(cfg) } else { None };
-        let s = if cfg.hidpi { 2 } else { 1 };
+    fn register(self: &Arc<Self>, cfg: &DisplayCfg, cg_id: Option<u32>) {
+        let s = px_scale(cfg);
         let streamer = streamer::spawn(self.clone(), cfg.id.clone());
         lock(&self.displays)
             .insert(cfg.id.clone(), DisplayRt { cg_id, max_px: (cfg.width * s, cfg.height * s), streamer });
@@ -150,37 +160,99 @@ impl App {
             let c = lock(&self.cfg);
             (c.displays.clone(), c.general.recreate_on_launch)
         };
-        if !native::vd_available() {
+        let available = native::vd_available();
+        if cfg!(target_os = "macos") && !available {
             self.report_error("Private CGVirtualDisplay API is unavailable on this macOS; only real displays can be streamed.");
         }
+        let _ops = lock(&self.ops);
         for d in &cfgs {
-            self.register(d, recreate || d.kind == DisplayKind::Physical);
+            self.register(d, None);
+        }
+        for d in &cfgs {
+            if d.kind == DisplayKind::Virtual && !(recreate && available) {
+                continue; // the UI offers to turn it on, or to install the driver
+            }
+            match self.materialize(d) {
+                Ok(id) => self.set_cg_id(&d.id, Some(id)),
+                Err(e) if d.kind == DisplayKind::Virtual => self.report_error(format!("Could not create \"{}\": {e}", d.name)),
+                Err(e) => info!(name = %d.name, reason = %e, "display not available yet"),
+            }
+        }
+    }
+
+    fn set_cg_id(&self, id: &str, cg: Option<u32>) {
+        if let Some(rt) = lock(&self.displays).get_mut(id) {
+            rt.cg_id = cg;
+            let _ = rt.streamer.tx.send(Ctrl::Reconfigure);
+        }
+    }
+
+    /// Bring a display that is offline back.
+    pub fn turn_on(&self, id: &str) -> Result<(), String> {
+        let _ops = lock(&self.ops);
+        let d = self.display_cfg(id).ok_or("unknown display")?;
+        if self.cg_id(id).is_none() {
+            let cg = self.materialize(&d)?;
+            self.set_cg_id(id, Some(cg));
+        }
+        Ok(())
+    }
+
+    /// Run every few seconds: notice real displays coming and going, and plug virtual ones back in
+    /// if the system dropped them (sleep, graphics driver update).
+    pub fn maintain(&self) {
+        let _ops = lock(&self.ops);
+        let cfgs = lock(&self.cfg).displays.clone();
+        let physical = cfgs.iter().any(|d| d.kind == DisplayKind::Physical).then(native::list_displays);
+        for d in cfgs {
+            let cg = self.cg_id(&d.id);
+            match d.kind {
+                DisplayKind::Physical => {
+                    let on = physical.iter().flatten().any(|o| o.id == d.physical_id);
+                    if on != cg.is_some() {
+                        info!(name = %d.name, connected = on, "display changed");
+                        self.set_cg_id(&d.id, on.then_some(d.physical_id));
+                    }
+                }
+                DisplayKind::Virtual => {
+                    let Some(old) = cg else { continue };
+                    if native::vd_keep(old) || !native::vd_available() {
+                        continue;
+                    }
+                    native::vd_destroy(old);
+                    match self.materialize(&d) {
+                        Ok(id) => self.set_cg_id(&d.id, Some(id)),
+                        Err(e) => {
+                            self.report_error(format!("\"{}\" was disconnected: {e}", d.name));
+                            self.set_cg_id(&d.id, None);
+                        }
+                    }
+                }
+            }
         }
     }
 
     pub fn create_virtual(self: &Arc<Self>, name: String, width: u32, height: u32, refresh: u32, hidpi: bool) -> Result<String, String> {
+        let _ops = lock(&self.ops);
         let mut d = {
             let c = lock(&self.cfg);
-            DisplayCfg { id: random_id(), name, serial: c.next_serial(), width, height, refresh, hidpi, ..Default::default() }
+            DisplayCfg { id: random_id(), slot: c.next_slot(), name, serial: c.next_serial(), width, height, refresh, hidpi, ..Default::default() }
         };
         d.validate();
         if !native::vd_available() {
-            return Err("Virtual displays are not available on this macOS".into());
+            return Err("Virtual displays are not available on this computer".into());
         }
-        self.register(&d, true);
-        if self.cg_id(&d.id).is_none() {
-            if let Some(rt) = lock(&self.displays).remove(&d.id) {
-                let _ = rt.streamer.tx.send(Ctrl::Shutdown);
-            }
-            return Err("macOS refused to create the virtual display".into());
-        }
+        let cg = self.materialize(&d)?;
         let id = d.id.clone();
-        lock(&self.cfg).displays.push(d);
+        // The streamer looks its settings up in the config, so that has to come first.
+        lock(&self.cfg).displays.push(d.clone());
+        self.register(&d, Some(cg));
         self.save();
         Ok(id)
     }
 
     pub fn add_physical(self: &Arc<Self>, cg: u32) -> Result<String, String> {
+        let _ops = lock(&self.ops);
         let od = native::list_displays().into_iter().find(|d| d.id == cg).ok_or("display not found")?;
         if od.is_virtual {
             return Err("that is an Extendo virtual display".into());
@@ -190,7 +262,12 @@ impl App {
         }
         let d = DisplayCfg {
             id: random_id(),
-            name: if od.builtin { "Built-in Display".into() } else { format!("Display {cg}") },
+            slot: lock(&self.cfg).next_slot(),
+            name: match (od.name.trim(), od.builtin) {
+                ("", true) => "Built-in Display".into(),
+                ("", false) => format!("Display {}×{}", od.width, od.height),
+                (n, _) => n.into(),
+            },
             kind: DisplayKind::Physical,
             physical_id: cg,
             width: od.width,
@@ -199,14 +276,15 @@ impl App {
             hidpi: od.pixel_width > od.width,
             ..Default::default()
         };
-        self.register(&d, true);
         let id = d.id.clone();
-        lock(&self.cfg).displays.push(d);
+        lock(&self.cfg).displays.push(d.clone());
+        self.register(&d, Some(cg));
         self.save();
         Ok(id)
     }
 
     pub fn remove(&self, id: &str) {
+        let _ops = lock(&self.ops);
         if let Some(rt) = lock(&self.displays).remove(id) {
             let _ = rt.streamer.tx.send(Ctrl::Shutdown);
             let virt = self.display_cfg(id).map(|d| d.kind == DisplayKind::Virtual).unwrap_or(false);
@@ -227,6 +305,7 @@ impl App {
 
     /// Change name/mode of a display. Applies live when possible, recreates otherwise.
     pub fn update_display(&self, id: &str, name: String, width: u32, height: u32, refresh: u32, hidpi: bool) -> Result<(), String> {
+        let _ops = lock(&self.ops);
         let mut d = self.display_cfg(id).ok_or("unknown display")?;
         let old = d.clone();
         d.name = name;
@@ -236,7 +315,15 @@ impl App {
         d.hidpi = hidpi;
         d.validate();
         if d.kind == DisplayKind::Virtual && (d.width, d.height, d.refresh, d.hidpi, &d.name) != (old.width, old.height, old.refresh, old.hidpi, &old.name) {
-            self.apply_mode(&d, d.name != old.name)?;
+            if self.cg_id(id).is_some() {
+                if let Err(e) = self.apply_mode(&d, d.name != old.name) {
+                    // Don't leave the user without the display they had.
+                    if let Err(e2) = self.apply_mode(&old, true) {
+                        self.report_error(format!("\"{}\" could not be restored: {e2}", old.name));
+                    }
+                    return Err(e);
+                }
+            }
         }
         if let Some(c) = lock(&self.cfg).displays.iter_mut().find(|x| x.id == id) {
             *c = d;
@@ -249,7 +336,7 @@ impl App {
     }
 
     fn apply_mode(&self, d: &DisplayCfg, force_recreate: bool) -> Result<(), String> {
-        let s = if d.hidpi { 2 } else { 1 };
+        let s = px_scale(d);
         let need = (d.width * s, d.height * s);
         let (cg, max) = {
             let g = lock(&self.displays);
@@ -273,16 +360,16 @@ impl App {
         let new = native::vd_create(&d.name, d.serial, d.width, d.height, d.refresh, d.hidpi);
         let mut g = lock(&self.displays);
         if let Some(rt) = g.get_mut(&d.id) {
-            rt.cg_id = new;
+            rt.cg_id = new.as_ref().ok().copied();
             rt.max_px = need;
         }
         drop(g);
         match new {
-            Some(_) => {
+            Ok(_) => {
                 info!(id = %d.id, "virtual display recreated");
                 Ok(())
             }
-            None => Err("macOS refused to create the display with that mode".into()),
+            Err(e) => Err(format!("{}×{} did not work: {e}", d.width, d.height)),
         }
     }
 
@@ -310,7 +397,11 @@ impl App {
     pub fn set_general(&self, g: General) {
         let prev = self.general();
         if g.launch_at_login != prev.launch_at_login && !native::login_item_set(g.launch_at_login) {
-            self.report_error("Could not change the login item (macOS may require approval in System Settings → General → Login Items)");
+            self.report_error(if cfg!(target_os = "macos") {
+                "Could not change the login item (macOS may require approval in System Settings → General → Login Items)"
+            } else {
+                "Could not change whether Extendo starts with Windows"
+            });
         }
         lock(&self.cfg).general = g;
         self.save();
@@ -320,13 +411,13 @@ impl App {
     pub fn match_device(&self, display_id: &str, device_key: &str, label: &str, w: u32, h: u32) -> Result<(), String> {
         let d = self.display_cfg(display_id).ok_or("unknown display")?;
         if d.kind != DisplayKind::Virtual {
-            return Err("only virtual displays can be resized".into());
+            return Err("Only virtual displays can be resized".into());
         }
-        self.update_display(display_id, d.name.clone(), w, h, d.refresh, true)?;
+        self.update_display(display_id, d.name.clone(), w, h, d.refresh, native::HIDPI)?;
         let d = self.display_cfg(display_id).ok_or("unknown display")?;
         lock(&self.cfg).devices.insert(
             device_key.to_string(),
-            DeviceMemory { display_id: display_id.to_string(), width: d.width, height: d.height, hidpi: true, label: label.to_string() },
+            DeviceMemory { display_id: display_id.to_string(), width: d.width, height: d.height, hidpi: native::HIDPI, label: label.to_string() },
         );
         self.save();
         info!(display = display_id, device = device_key, w = d.width, h = d.height, "matched display to device");
@@ -376,10 +467,18 @@ impl App {
 
 pub fn viewer_urls(app: &App, id: &str) -> Vec<String> {
     let port = app.port.load(Ordering::Relaxed);
-    let mut out: Vec<String> = lock(&app.ips).iter().map(|ip| format!("http://{ip}:{port}/d/{id}")).collect();
+    // As short as possible: nothing after the port for the only display, a number otherwise.
+    let path = {
+        let c = lock(&app.cfg);
+        match c.displays.iter().find(|d| d.id == id) {
+            Some(d) if c.displays.len() > 1 => format!("/{}", d.slot),
+            _ => String::new(),
+        }
+    };
+    let mut out: Vec<String> = lock(&app.ips).iter().map(|ip| format!("http://{ip}:{port}{path}")).collect();
     let host = lock(&app.hostname).clone();
     if !host.is_empty() {
-        out.push(format!("http://{host}:{port}/d/{id}"));
+        out.push(format!("http://{host}:{port}{path}"));
     }
     out
 }

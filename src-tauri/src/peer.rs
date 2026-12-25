@@ -37,8 +37,13 @@ pub async fn create(local_ip: IpAddr, offer_sdp: &str) -> Result<NewPeer, String
     cfg.codec_config().add_h264(108.into(), Some(109.into()), true, PROFILE_BASELINE);
     cfg.codec_config().add_h264(112.into(), Some(113.into()), true, PROFILE_CONSTRAINED_HIGH);
     cfg.codec_config().add_h264(118.into(), Some(119.into()), true, PROFILE_HIGH);
+    if !offer_sdp.lines().any(|l| l.starts_with("a=rtpmap:") && l.to_ascii_uppercase().contains("H264/90000")) {
+        return Err("This browser can't play H.264 video. Try Chrome, Edge or Safari.".into());
+    }
     let mut rtc = cfg.build(Instant::now());
     let socket = UdpSocket::bind(SocketAddr::new(local_ip, 0)).await.map_err(|e| format!("udp bind: {e}"))?;
+    // A keyframe leaves as one burst of packets; the default buffer (64 KB on Windows) would drop most of it.
+    let _ = socket2::SockRef::from(&socket).set_send_buffer_size(4 * 1024 * 1024);
     let addr = socket.local_addr().map_err(|e| e.to_string())?;
     let cand = Candidate::host(addr, "udp").map_err(|e| format!("candidate: {e}"))?;
     rtc.add_local_candidate(cand);
@@ -81,7 +86,11 @@ pub async fn run(
             match rtc.poll_output() {
                 Ok(Output::Timeout(t)) => break t,
                 Ok(Output::Transmit(t)) => {
-                    let _ = socket.try_send_to(&t.contents, t.destination);
+                    if let Err(e) = socket.try_send_to(&t.contents, t.destination) {
+                        if e.kind() == std::io::ErrorKind::WouldBlock {
+                            let _ = tokio::time::timeout(Duration::from_millis(20), socket.send_to(&t.contents, t.destination)).await;
+                        }
+                    }
                 }
                 Ok(Output::Event(e)) => match e {
                     Event::Connected => {
@@ -138,7 +147,13 @@ pub async fn run(
                         Err(_) => continue,
                     }
                 }
-                Err(e) => { warn!(peer, error = %e, "udp recv"); continue; }
+                // Windows reports "port closed" replies to earlier packets here; that's normal when a viewer leaves.
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                Err(e) => {
+                    warn!(peer, error = %e, "udp recv");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
             },
             _ = tokio::time::sleep(wait) => Input::Timeout(Instant::now()),
             f = frames.recv() => {

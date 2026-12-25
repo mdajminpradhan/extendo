@@ -2,7 +2,9 @@
 // Compiled by tsc to a classic script and inlined into viewer.html (no CDN, works offline).
 
 (() => {
-  const displayId = location.pathname.split("/")[2] || "";
+  // "/2", "/d/<id>" (older links), or just "/" when there is only one display.
+  const parts = location.pathname.split("/").filter(Boolean);
+  const displayId = (parts[0] === "d" ? parts[1] : parts[0]) || "";
   const video = document.getElementById("v") as HTMLVideoElement;
   const msgEl = document.getElementById("msg") as HTMLDivElement;
   const statsEl = document.getElementById("stats") as HTMLPreElement;
@@ -21,7 +23,12 @@
   let prev: { t: number; bytes: number; lost: number; recv: number } | null = null;
   let disconnectedTimer = 0;
 
+  let status = ""; // what the computer says about the picture, "" = all fine
+  let stuckTimer = 0;
+  let silentTries = 0;
+
   const setMsg = (t: string) => { msgEl.textContent = t; };
+  const stop = (t: string) => { fatal = true; cleanup(); setMsg(t); };
 
   function deviceKey(): string {
     try {
@@ -60,6 +67,7 @@
     if (pc) { pc.ontrack = null; pc.onconnectionstatechange = null; pc.close(); pc = null; }
     if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); ws = null; }
     clearTimeout(disconnectedTimer);
+    clearTimeout(stuckTimer);
     prev = null;
   }
 
@@ -86,7 +94,16 @@
     }
   }
 
+  const BLOCKED = "No video is coming through.\nKeep both devices on the same WiFi, and allow Extendo in the computer's firewall.";
+
   async function startPeer() {
+    const caps = (RTCRtpReceiver as any).getCapabilities?.("video");
+    if (caps && !caps.codecs.some((c: any) => /h264/i.test(c.mimeType))) {
+      stop("This browser can't play H.264 video.\nTry Chrome, Edge or Safari.");
+      return;
+    }
+    clearTimeout(stuckTimer);
+    stuckTimer = window.setTimeout(() => scheduleReconnect(BLOCKED), 12000);
     pc = new RTCPeerConnection({ iceServers: [] });
     (window as any).extendoPc = pc; // for debugging from the console
     const tr = pc.addTransceiver("video", { direction: "recvonly" });
@@ -102,12 +119,14 @@
     pc.onconnectionstatechange = () => {
       const s = pc?.connectionState;
       if (s === "connected") {
+        clearTimeout(stuckTimer);
+        silentTries = 0;
         backoff = 500;
         clearTimeout(disconnectedTimer);
-        setMsg("");
+        setMsg(status);
         updateFsPrompt();
       } else if (s === "failed") {
-        scheduleReconnect("Connection lost");
+        scheduleReconnect(BLOCKED);
       } else if (s === "disconnected") {
         clearTimeout(disconnectedTimer);
         disconnectedTimer = window.setTimeout(() => scheduleReconnect("Connection lost"), 3000);
@@ -124,33 +143,41 @@
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(displayId)}`);
     ws.onopen = () => send({ type: "hello", deviceKey: deviceKey(), label: label(), screen: screenInfo() });
-    ws.onclose = () => scheduleReconnect("Mac app not reachable");
+    ws.onclose = () => {
+      // The page stays open while the computer sleeps or Extendo is closed; keep trying.
+      silentTries++;
+      scheduleReconnect(silentTries > 2 ? "Can't reach Extendo.\nIs it running, and is the computer on the same WiFi?" : "Connecting to the computer");
+    };
     ws.onmessage = async (ev) => {
-      const m = JSON.parse(ev.data);
+      let m: any;
+      try { m = JSON.parse(ev.data); } catch { return; }
       switch (m.type) {
         case "ready":
           setMsg("Starting stream…");
           startPeer().catch((e) => scheduleReconnect(String(e)));
           break;
         case "answer":
-          await pc?.setRemoteDescription({ type: "answer", sdp: m.sdp });
+          await pc?.setRemoteDescription({ type: "answer", sdp: m.sdp }).catch((e) => scheduleReconnect(String(e)));
           break;
         case "match":
           matchBtn.hidden = !m.available;
-          if (m.size) matchBtn.title = `Resize the Mac display to ${m.size[0]}×${m.size[1]}`;
+          if (m.size) matchBtn.title = `Resize the display to ${m.size[0]}×${m.size[1]}`;
           break;
         case "display":
           document.title = `${m.name} – Extendo`;
           break;
         case "status":
-          if (pc?.connectionState === "connected" || m.text) setMsg(m.text);
+          status = m.text || "";
+          if (pc?.connectionState === "connected" || status) setMsg(status);
           break;
         case "bye":
           setMsg(m.reason || "Stream ended");
           break;
         case "error":
-          setMsg(m.text);
-          if (m.fatal) { fatal = true; cleanup(); }
+          if (!m.fatal) { scheduleReconnect(m.text); break; }
+          stop(m.text);
+          // The short address without a number stops working when a second display is added; show the list.
+          if (!displayId) setTimeout(() => location.reload(), 1500);
           break;
       }
     };

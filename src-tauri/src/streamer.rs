@@ -38,6 +38,8 @@ pub enum Ctrl {
     Screen { peer: u64, screen: Screen },
     MatchRequest { peer: u64 },
     NativeError(String),
+    /// Something to tell viewers while there is no picture ("" = the picture is back).
+    Notice(String),
     Reconfigure,
     DisplayGone,
     Shutdown,
@@ -105,6 +107,10 @@ impl StreamSink for Sink {
 
     fn error(&self, msg: String) {
         let _ = self.ctrl.send(Ctrl::NativeError(msg));
+    }
+
+    fn notice(&self, msg: &str) {
+        let _ = self.ctrl.send(Ctrl::Notice(msg.into()));
     }
 }
 
@@ -181,9 +187,16 @@ fn match_suggestion(d: &DisplayCfg, s: &Screen) -> Option<(u32, u32)> {
     if ((va - da) / da).abs() <= 0.02 {
         return None;
     }
-    let w = (s.w.clamp(640, 3840)) & !1;
-    let h = (s.h.clamp(480, 2400)) & !1;
-    Some((w, h))
+    // macOS doubles the pixels itself (HiDPI); elsewhere ask for the device's real pixels.
+    let k = if crate::native::HIDPI { 1.0 } else { s.dpr.clamp(1.0, 4.0) };
+    let (mut w, mut h) = (s.w as f32 * k, s.h as f32 * k);
+    // Stay within the supported sizes without changing the shape.
+    let up = (640.0 / w).max(480.0 / h).max(1.0);
+    (w, h) = (w * up, h * up);
+    let down = (3840.0 / w).min(2400.0 / h).min(1.0);
+    (w, h) = (w * down, h * down);
+    let size = ((w.round() as u32).clamp(640, 3840) & !1, (h.round() as u32).clamp(480, 2400) & !1);
+    (size != (d.width, d.height)).then_some(size)
 }
 
 fn send_all(peers: &BTreeMap<u64, PeerState>, msg: &Value) {
@@ -219,6 +232,8 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
     let mut last_measure = Instant::now();
     let mut measured = (0f32, 0u32, 0f32);
     let mut last_display: Option<(u32, u32)> = None;
+    let mut notice = String::new();
+    let mut shown = String::new(); // status text viewers currently see
 
     loop {
         tokio::select! {
@@ -245,8 +260,12 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
                             let _ = notify.send(json!({"type":"match","available":info.match_size.is_some(),"size":info.match_size}).to_string());
                         }
                         peers.insert(peer, PeerState { high, notify, info });
+                        if !shown.is_empty() {
+                            if let Some(p) = peers.get(&peer) { let _ = p.notify.send(json!({"type":"status","text":shown}).to_string()); }
+                        }
                         if let Some(n) = &native { n.force_keyframe(); }
                     }
+                    Ctrl::Notice(t) => notice = t,
                     Ctrl::Leave { peer } => {
                         info!(display = %id, peer, "viewer left");
                         peers.remove(&peer);
@@ -276,6 +295,7 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
                         }
                     },
                     Ctrl::NativeError(e) => {
+                        notice.clear();
                         warn!(display = %id, error = %e, "capture error");
                         last_err = Some(e);
                         if let Some(n) = native.take() { let _ = tokio::task::spawn_blocking(move || drop(n)).await; }
@@ -323,7 +343,6 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
             info!(display = %id, "stopping capture");
             if let Some(n) = native.take() { let _ = tokio::task::spawn_blocking(move || drop(n)).await; }
             cur = None;
-            if !d.enabled { send_all(&peers, &json!({"type":"status","text":"Streaming paused on the Mac"})); }
         }
 
         let high = !peers.is_empty() && peers.values().all(|p| p.high);
@@ -340,7 +359,6 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
         if want && native.is_none() && Instant::now() >= retry_at {
             if !crate::native::screen_permission() {
                 last_err = Some("Screen Recording permission is not granted".into());
-                send_all(&peers, &json!({"type":"status","text":"Waiting for Screen Recording permission on the Mac"}));
                 retry_at = Instant::now() + Duration::from_secs(3);
             } else {
                 let cgid = cg.unwrap();
@@ -355,7 +373,6 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
                         native_cg = cgid;
                         cur = Some(want_cfg);
                         last_err = None;
-                        send_all(&peers, &json!({"type":"status","text":""}));
                     }
                     _ => {
                         // The error text arrives as Ctrl::NativeError.
@@ -374,6 +391,21 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
             }
         }
 
+        // ---- tell viewers why there is no picture ----
+        let text = if !d.enabled {
+            "Paused on the computer".to_string()
+        } else if cg.is_none() {
+            "This display is turned off on the computer".to_string()
+        } else if native.is_none() && last_err.is_some() {
+            last_err.clone().unwrap_or_default()
+        } else {
+            notice.clone()
+        };
+        if text != shown {
+            send_all(&peers, &json!({"type":"status","text":text}));
+            shown = text;
+        }
+
         // ---- status for the UI ----
         let el = last_measure.elapsed();
         if el >= Duration::from_secs(1) {
@@ -388,7 +420,7 @@ async fn run(app: Arc<App>, id: String, mut rx: mpsc::UnboundedReceiver<Ctrl>, h
         let c = cur.unwrap_or(want_cfg);
         *st = StreamStatus {
             streaming: native.is_some(),
-            error: last_err.clone(),
+            error: last_err.clone().or_else(|| (!notice.is_empty()).then(|| notice.clone())),
             width: c.width,
             height: c.height,
             fps: c.fps,
@@ -465,5 +497,47 @@ fn adapt(a: &mut Adaptive, d: &DisplayCfg, peers: &BTreeMap<u64, PeerState>) {
         if a.kbps >= max && a.res_step == 0 && a.fps_step == 0 {
             a.reason = "none";
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer(dw: u32, dh: u32, w: u32, h: u32, dpr: f32) -> Option<(u32, u32)> {
+        match_suggestion(&DisplayCfg { width: dw, height: dh, ..Default::default() }, &Screen { w, h, dpr })
+    }
+
+    #[test]
+    fn match_keeps_the_device_shape() {
+        assert_eq!(offer(1920, 1080, 1366, 768, 1.0), None, "same shape");
+        assert_eq!(offer(1920, 1080, 0, 0, 1.0), None, "unknown screen");
+        for (w, h, dpr) in [(390, 844, 3.0), (844, 390, 3.0), (1024, 1366, 2.0), (1280, 853, 1.5), (5120, 2160, 1.0), (320, 480, 1.0)] {
+            let (mw, mh) = offer(1920, 1080, w, h, dpr).unwrap();
+            assert!((640..=3840).contains(&mw) && (480..=2400).contains(&mh) && mw % 2 == 0 && mh % 2 == 0);
+            let err = (mw as f32 / mh as f32) / (w as f32 / h as f32) - 1.0;
+            assert!(err.abs() < 0.02, "{w}x{h} -> {mw}x{mh}");
+            assert_eq!(offer(mw, mh, w, h, dpr), None, "must not be offered again after matching");
+        }
+    }
+
+    #[test]
+    fn bitrate_drops_under_loss_and_recovers_to_the_target_only() {
+        let d = DisplayCfg::default();
+        let t0 = Instant::now() - Duration::from_secs(60);
+        let mut a = Adaptive { kbps: 5000, res_step: 0, fps_step: 0, clean_since: t0, last_change: t0, floor_since: None, base_rtt: None, congested_ticks: 0, reason: "none" };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut peers = BTreeMap::new();
+        peers.insert(1, PeerState { high: true, notify: tx, info: ViewerInfo { loss: Some(0.2), ..Default::default() } });
+        adapt(&mut a, &d, &peers);
+        assert_eq!(a.kbps, 5000, "one bad sample is not enough");
+        adapt(&mut a, &d, &peers);
+        assert_eq!((a.kbps, a.reason), (4000, "bandwidth"));
+        peers.get_mut(&1).unwrap().info.loss = Some(0.0);
+        for _ in 0..5 {
+            (a.clean_since, a.last_change) = (t0, t0);
+            adapt(&mut a, &d, &peers);
+        }
+        assert_eq!((a.kbps, a.reason), (5000, "none"));
     }
 }

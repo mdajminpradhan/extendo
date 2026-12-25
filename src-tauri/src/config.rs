@@ -36,6 +36,8 @@ pub enum DisplayKind {
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplayCfg {
     pub id: String,
+    /// Short number used in the viewer's address (http://<ip>:8737/2). Stays the same for good.
+    pub slot: u32,
     pub name: String,
     pub kind: DisplayKind,
     /// CGDirectDisplayID for physical displays (not stable across reboots, best effort).
@@ -115,6 +117,7 @@ impl Default for DisplayCfg {
     fn default() -> Self {
         DisplayCfg {
             id: String::new(),
+            slot: 0,
             name: "Extendo Display".into(),
             kind: DisplayKind::Virtual,
             physical_id: 0,
@@ -181,7 +184,7 @@ impl DisplayCfg {
         if self.name.trim().is_empty() {
             self.name = "Extendo Display".into();
         }
-        self.name.truncate(64);
+        self.name = self.name.trim().chars().take(64).collect();
         let q = &mut self.quality;
         q.scale = if q.scale.is_finite() { q.scale.clamp(0.25, 1.0) } else { 1.0 };
         q.fps = q.fps.clamp(15, 60);
@@ -196,7 +199,11 @@ impl Config {
             self.general.port = General::default().port;
         }
         let mut seen = std::collections::HashSet::new();
+        let mut slots = std::collections::HashSet::new();
         for d in &mut self.displays {
+            if !slots.insert(d.slot) {
+                d.slot = 0; // assigned below
+            }
             if d.id.is_empty() || !d.id.chars().all(|c| c.is_ascii_alphanumeric()) {
                 return Err(format!("invalid display id {:?}", d.id));
             }
@@ -205,9 +212,29 @@ impl Config {
             }
             d.validate();
         }
+        for i in 0..self.displays.len() {
+            if self.displays[i].slot == 0 {
+                self.displays[i].slot = self.next_slot();
+            }
+        }
         let ids: std::collections::HashSet<_> = self.displays.iter().map(|d| d.id.clone()).collect();
         self.devices.retain(|_, m| ids.contains(&m.display_id));
         Ok(())
+    }
+
+    /// Lowest free display number.
+    pub fn next_slot(&self) -> u32 {
+        (1..).find(|n| self.displays.iter().all(|d| d.slot != *n)).unwrap_or(1)
+    }
+
+    /// Find a display by what stands in the viewer's address: its number, its id (older links),
+    /// or nothing when there is only one display.
+    pub fn resolve(&self, key: &str) -> Option<&DisplayCfg> {
+        if key.is_empty() {
+            return if self.displays.len() == 1 { self.displays.first() } else { None };
+        }
+        let by_id = self.displays.iter().find(|d| d.id == key);
+        by_id.or_else(|| key.parse().ok().and_then(|n: u32| self.displays.iter().find(|d| d.slot == n)))
     }
 
     pub fn next_serial(&self) -> u32 {
@@ -310,11 +337,32 @@ mod tests {
     }
 
     #[test]
+    fn long_names_in_any_script_are_cut_safely() {
+        let mut d = DisplayCfg { name: "मेरा मॉनिटर ".repeat(20), ..Default::default() };
+        d.validate();
+        assert_eq!(d.name.chars().count(), 64);
+    }
+
+    #[test]
+    fn slots_are_assigned_kept_and_resolved() {
+        let v = serde_json::json!({"displays":[{"id":"aa","slot":2},{"id":"bb"},{"id":"cc","slot":2},{"id":"12345678"}]});
+        let mut c: Config = serde_json::from_value(migrate(v).unwrap()).unwrap();
+        c.validate().unwrap();
+        assert_eq!(c.displays.iter().map(|d| d.slot).collect::<Vec<_>>(), [2, 1, 3, 4]);
+        assert_eq!(c.resolve("1").unwrap().id, "bb");
+        assert_eq!(c.resolve("aa").unwrap().slot, 2);
+        assert_eq!(c.resolve("12345678").unwrap().slot, 4);
+        assert!(c.resolve("").is_none() && c.resolve("9").is_none() && c.resolve("../x").is_none());
+        c.displays.truncate(1);
+        assert_eq!(c.resolve("").unwrap().id, "aa");
+    }
+
+    #[test]
     fn roundtrip() {
         let dir = std::env::temp_dir().join(format!("extendo-rt-{}", std::process::id()));
         let s = Store::new(&dir);
         let mut c = Config::default();
-        c.displays.push(DisplayCfg { id: "abc".into(), ..Default::default() });
+        c.displays.push(DisplayCfg { id: "abc".into(), slot: 1, ..Default::default() });
         s.save(&c).unwrap();
         assert_eq!(s.load().config, c);
         let _ = std::fs::remove_dir_all(dir);

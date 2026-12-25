@@ -1,6 +1,6 @@
 [package]
 name = "extendo"
-version = "0.1.0"
+version = "0.2.0"
 description = "Virtual displays streamed to browsers over LAN"
 edition = "2021"
 publish = false
@@ -19,14 +19,54 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "ws", "tokio", "json"] }
-str0m = { version = "0.25", default-features = false, features = ["apple-crypto"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std", "env-filter"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 if-addrs = "0.15"
+socket2 = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+str0m = { version = "0.25", default-features = false, features = ["apple-crypto"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+str0m = { version = "0.25", default-features = false, features = ["rust-crypto"] }
+openh264 = "0.9"
+openh264-sys2 = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
+windows = { version = "0.62", features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Display",
+  "Win32_Devices_Properties",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_Media",
+  "Win32_Media_MediaFoundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Ole",
+  "Win32_System_Power",
+  "Win32_System_Registry",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1
 strip = true

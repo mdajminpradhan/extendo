@@ -30,10 +30,7 @@ header {
   border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; letter-spacing: 0.2px; }
-.logo {
-  width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; color: #1a1205; font-size: 15px;
-  background: linear-gradient(135deg, var(--amber-hi), var(--amber-lo)); box-shadow: 0 0 22px var(--amber-glow);
-}
+.logo { width: 34px; height: 34px; }
 #net { flex: 1; color: var(--muted); }
 #net b { color: var(--text); font-weight: 600; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px;
@@ -45,7 +42,7 @@ section, .card {
 }
 #displays { background: none; border: 0; padding: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; display: grid; gap: 16px; }
 section:empty { display: none; }
-#perm { border-color: rgba(245, 158, 11, 0.5); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.2), 0 10px 40px rgba(245, 158, 11, 0.12); }
+#perm, #driver { border-color: rgba(245, 158, 11, 0.5); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.2), 0 10px 40px rgba(245, 158, 11, 0.12); }
 h2 { margin: 0 0 10px; font-size: 15px; font-weight: 700; }
 h3 { margin: 0; font-size: 16px; font-weight: 700; }
 h3 .muted { font-size: 12px; font-weight: 500; margin-left: 6px; }
@@ -124,7 +121,7 @@ ol b { color: var(--text); }
 [hidden] { display: none !important; }
 
 /* ---- compact tabbed layout ---- */
-#perm { padding: 14px 18px; }
+#perm, #driver { padding: 14px 18px; }
 #perm .card-head { margin: 0; }
 button.icon { font-size: 18px; padding: 4px 10px; }
 button.small { padding: 4px 10px; font-size: 12px; }
@@ -190,3 +187,5 @@ input.switch:checked::after { transform: translateX(14px); }
 .add-btn { width: 100%; padding: 14px; border: 1px dashed rgba(245, 158, 11, 0.4); background: transparent; color: var(--amber-hi);
   border-radius: var(--radius); font-size: 14px; }
 .add-btn:hover { background: rgba(245, 158, 11, 0.06); border-style: solid; }
+
+[hidden] { display: none !important; }

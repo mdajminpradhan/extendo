@@ -27,14 +27,18 @@ interface General { port: number; recreateOnLaunch: boolean; launchAtLogin: bool
 interface AppStateT {
   permission: boolean; vdAvailable: boolean; hostname: string; ips: string[]; port: number; general: General;
   loginItem: number; errors: { ts: number; msg: string }[]; displays: DisplayState[];
-  physical: { id: number; width: number; height: number; builtin: boolean }[]; logDir: string | null;
+  physical: { id: number; name?: string; width: number; height: number; builtin: boolean }[]; logDir: string | null;
+  platform: string; version: string; driverProblem: string | null;
 }
 
 const PRESETS: { label: string; w: number; h: number }[] = [
   { label: "Surface Go 3:2 (1800×1200)", w: 1800, h: 1200 },
   { label: "Surface Go native 3:2 (1920×1280)", w: 1920, h: 1280 },
   { label: "16:9 1920×1080", w: 1920, h: 1080 },
+  { label: "16:9 1366×768 (small laptop)", w: 1366, h: 768 },
+  { label: "16:9 1280×720", w: 1280, h: 720 },
   { label: "16:9 2560×1440", w: 2560, h: 1440 },
+  { label: "16:9 3840×2160 (4K)", w: 3840, h: 2160 },
   { label: "16:10 1920×1200", w: 1920, h: 1200 },
   { label: "16:10 2560×1600", w: 2560, h: 1600 },
   { label: "iPad 4:3 (1366×1024)", w: 1366, h: 1024 },
@@ -42,9 +46,11 @@ const PRESETS: { label: string; w: number; h: number }[] = [
 ];
 
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const esc = (s: unknown) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 let state: AppStateT | null = null;
+const isMac = () => state?.platform === "macos";
+const computer = () => (isMac() ? "Mac" : state?.platform === "windows" ? "PC" : "computer");
 const cardKeys = new Map<string, string>();
 let showSettings = false;
 
@@ -72,12 +78,12 @@ const DEMO = !("__TAURI_INTERNALS__" in window) && location.search.includes("dem
 function demoState(): AppStateT {
   const q: Quality = { preset: "balanced", scale: 1, fps: 30, bitrateKbps: 5000, keyframeIntervalS: 0, degradation: "maintainFramerate", adaptive: true };
   return {
-    permission: true, vdAvailable: true, hostname: "mac.local", ips: ["192.168.0.102"], port: 8737,
+    permission: true, vdAvailable: !location.search.includes("nodriver"), platform: "windows", version: "0.2.0", driverProblem: null, hostname: "mac.local", ips: ["192.168.0.102"], port: 8737,
     general: { port: 8737, recreateOnLaunch: true, launchAtLogin: false, autoMatchKnownDevices: true }, loginItem: 0, errors: [],
     physical: [{ id: 1, width: 1440, height: 900, builtin: true }], logDir: null,
     displays: [{
       config: { id: "surface1", name: "Surface Go", kind: "virtual", physicalId: 0, serial: 1, width: 1800, height: 1200, refresh: 60, hidpi: true, enabled: true, quality: q },
-      cgId: 5, online: true, asleep: false, urls: ["http://192.168.0.102:8737/d/surface1", "http://mac.local:8737/d/surface1"],
+      cgId: 5, online: true, asleep: false, urls: ["http://192.168.0.102:8737", "http://my-pc.local:8737"],
       qr: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><path d="M1 1h3v3H1zM6 1h3v3H6zM1 6h3v3H1zM6 6h1v1H6zM8 8h1v1H8z"/></svg>`,
       status: { streaming: true, error: null, width: 1920, height: 1280, fps: 30, bitrateKbps: 5000, highProfile: true, measuredFps: 29.8, measuredKbps: 3100, encodeMs: 2.4, qualityLimitationReason: "none",
         viewers: [{ peer: 1, label: "Linux Chromium 1920×1280", deviceKey: "x", screen: { w: 1280, h: 853, dpr: 1.5 }, rttMs: 6, loss: 0.002, bweKbps: 9400,
@@ -100,10 +106,34 @@ function render() {
     ? `<span class="dot"></span><b>${s.ips[0]}:${s.port}</b>`
     : `<span style="color:var(--err)">No LAN connection</span>`;
   $("#perm").hidden = s.permission;
+  renderDriver(s);
   renderErrors(s);
   renderSettings(s);
   renderDisplays(s);
   renderAdd(s);
+}
+
+let installing = false;
+
+/** Windows needs a driver for virtual displays; offer to install it when it isn't there. */
+function renderDriver(s: AppStateT) {
+  const el = $("#driver");
+  el.hidden = s.vdAvailable || s.platform !== "windows";
+  if (el.hidden) return;
+  const key = JSON.stringify([s.driverProblem, installing]);
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.innerHTML = `<div class="card-head"><div class="title"><h3>${s.driverProblem ? "Only real screens can be shared" : "Install the display driver"}</h3>
+    <span class="sub">${esc(s.driverProblem ?? "Extendo needs it to create extra monitors. Windows will ask for your permission.")}</span></div>
+    ${s.driverProblem ? "" : `<button class="primary" ${installing ? "disabled" : ""}>${installing ? "Installing…" : "Install driver"}</button>`}</div>`;
+  const b = el.querySelector("button");
+  if (b) b.onclick = async () => {
+    installing = true;
+    render();
+    await call("install_driver");
+    installing = false;
+    refresh();
+  };
 }
 
 function renderErrors(s: AppStateT) {
@@ -136,6 +166,7 @@ function renderSettings(s: AppStateT) {
       <label class="item"><span>Remember “Match this device”</span><input id="gAuto" type="checkbox" class="switch" ${g.autoMatchKnownDevices ? "checked" : ""}></label>
       <label class="item"><span>Port <em class="hint">after restart</em></span><input id="gPort" type="number" min="1024" max="65535" value="${g.port}"></label>
       <div class="item"><span>Logs</span><button id="gLogs" class="small">Open folder</button></div>
+      <div class="item"><span>Version</span><span class="muted">${esc(s.version)}</span></div>
     </div>`;
   const save = () =>
     call("set_general", {
@@ -163,7 +194,7 @@ function renderDisplays(s: AppStateT) {
     if (el.dataset.id && !ids.has(el.dataset.id)) { el.remove(); cardKeys.delete(el.dataset.id); }
   }
   if (!s.displays.length) {
-    root.innerHTML = `<div class="card empty"><b>No displays yet</b>Add one below — it appears on your Mac like a real monitor.</div>`;
+    root.innerHTML = `<div class="card empty"><b>No displays yet</b>Add one below — your ${computer()} treats it like a real monitor.</div>`;
     return;
   }
   root.querySelector(".empty")?.remove();
@@ -200,13 +231,14 @@ function tabs(names: [string, string][], active: string) {
 function buildCard(card: HTMLElement, d: DisplayState) {
   const c = d.config, q = c.quality, virt = c.kind === "virtual";
   const tab = activeTab.get(c.id) ?? "connect";
-  const spec = `${c.width}×${c.height}${c.hidpi ? " · HiDPI" : ""} · ${c.refresh} Hz`;
+  const spec = `${c.width}×${c.height}${c.hidpi && isMac() ? " · HiDPI" : ""} · ${c.refresh} Hz`;
   card.innerHTML = `
     <div class="card-head">
       <div class="title"><h3>${esc(c.name)}</h3><span class="sub">${virt ? "Virtual" : "Real display"} · ${spec}</span></div>
       <span class="pill" data-live="pill"></span>
       <button data-act="toggle" class="${c.enabled ? "" : "primary"}">${c.enabled ? "Pause" : "Start"}</button>
     </div>
+    <div data-live="problem"></div>
     <div data-live="match"></div>
     ${tabs([["connect", "Connect"], ["display", "Display"], ["quality", "Quality"], ["stats", "Stats"]], tab)}
 
@@ -225,10 +257,10 @@ function buildCard(card: HTMLElement, d: DisplayState) {
         <div class="field"><span></span><div class="row">
           <input data-f="width" type="number" value="${c.width}"> × <input data-f="height" type="number" value="${c.height}">
           <select data-f="refresh"><option value="30" ${c.refresh === 30 ? "selected" : ""}>30 Hz</option><option value="60" ${c.refresh === 60 ? "selected" : ""}>60 Hz</option></select>
-          <label><input data-f="hidpi" type="checkbox" class="switch" ${c.hidpi ? "checked" : ""}> HiDPI</label>
+          <label ${isMac() ? "" : "hidden"}><input data-f="hidpi" type="checkbox" class="switch" ${c.hidpi ? "checked" : ""}> HiDPI</label>
           <button data-act="apply" class="primary">Apply</button>
         </div></div>
-      </div>` : `<p class="muted">This is a physical display; its mode is set in macOS.</p>`}
+      </div>` : `<p class="muted">This is a physical display; its size is set in the ${isMac() ? "macOS" : "Windows"} display settings.</p>`}
       <div class="actions">
         <button data-act="remove" class="danger small">Remove display</button>
       </div>
@@ -341,6 +373,19 @@ function updateLive(card: HTMLElement, d: DisplayState) {
   else if (st?.error) { pillText = "error"; cls += " err"; }
   else if (st?.streaming) { pillText = `live · ${viewers.length}`; cls += " on"; }
   else if (viewers.length) pillText = "starting…";
+  const problem = card.querySelector<HTMLElement>('[data-live="problem"]')!;
+  const off = !d.online && d.config.enabled;
+  const canTurnOn = off && d.config.kind === "virtual" && !!state?.vdAvailable;
+  const text = off
+    ? d.config.kind === "physical" ? "This screen is not connected right now." : canTurnOn ? "This display is turned off." : ""
+    : d.config.enabled ? st?.error ?? "" : "";
+  const pKey = JSON.stringify([text, canTurnOn]);
+  if (problem.dataset.key !== pKey) {
+    problem.dataset.key = pKey;
+    problem.innerHTML = text ? `<div class="match-strip"><span>${esc(text)}</span>${canTurnOn ? `<button class="primary small">Turn on</button>` : ""}</div>` : "";
+    const b = problem.querySelector("button");
+    if (b) b.onclick = async () => { b.disabled = true; await call("turn_on", { id: d.config.id }); b.disabled = false; refresh(); };
+  }
   if (d.asleep) pillText += " · asleep";
   pill.textContent = pillText;
   pill.className = cls;
@@ -360,7 +405,7 @@ function updateLive(card: HTMLElement, d: DisplayState) {
          <a href="#" class="main-url" data-url="${esc(main)}">${esc(main.replace("http://", ""))}</a>
          <div class="row"><button class="small" data-copy="${esc(main)}">Copy link</button>
          ${rest.map((u) => `<a href="#" class="alt-url" data-url="${esc(u)}">${esc(u.replace("http://", ""))}</a>`).join("")}</div>`
-      : `<span class="muted">Connect this Mac to a network to get a link.</span>`;
+      : `<span class="muted">Connect this ${computer()} to a network to get a link.</span>`;
     urls.querySelectorAll<HTMLElement>("[data-url], [data-copy]").forEach((a) => (a.onclick = (e) => {
       e.preventDefault();
       const u = a.dataset.url ?? a.dataset.copy!;
@@ -400,9 +445,9 @@ function updateLive(card: HTMLElement, d: DisplayState) {
       ${kv("RTT", `${v.rttMs?.toFixed(0) ?? "–"} ms`)}
       ${kv("Loss", `${v.loss != null ? (v.loss * 100).toFixed(1) : "–"} %`)}
       ${kv("Bandwidth", v.bweKbps != null ? `${(v.bweKbps / 1000).toFixed(1)} Mbps` : "–")}
-      ${kv("Received", `${vs.fps ?? "–"} fps · ${vs.resolution ?? "–"}`)}
-      ${kv("Dropped", String(vs.framesDropped ?? "–"))}
-      ${kv("Decode", `${vs.decodeMs ?? "–"} ms · ${esc(String(vs.decoder ?? ""))}`)}
+      ${kv("Received", `${esc(vs.fps ?? "–")} fps · ${esc(vs.resolution ?? "–")}`)}
+      ${kv("Dropped", esc(vs.framesDropped ?? "–"))}
+      ${kv("Decode", `${esc(vs.decodeMs ?? "–")} ms · ${esc(vs.decoder ?? "")}`)}
     </div></div>`;
   }).join("") : `<p class="muted">No viewers connected.</p>`;
 }
@@ -434,15 +479,15 @@ function renderAdd(s: AppStateT) {
         <label class="field"><span>Size</span><select id="nPreset">${PRESETS.map((p, i) => `<option value="${i}">${p.label}</option>`).join("")}</select></label>
         <div class="field"><span></span><div class="row">
           <select id="nRefresh"><option value="60">60 Hz</option><option value="30">30 Hz</option></select>
-          <label><input id="nHidpi" type="checkbox" class="switch" checked> HiDPI</label>
+          <label ${isMac() ? "" : "hidden"}><input id="nHidpi" type="checkbox" class="switch" checked> HiDPI</label>
         </div></div>
       </div>
       <div class="actions"><span></span><button id="nCreate" class="primary">Create display</button></div>`
-      : `<p class="muted">Virtual displays aren't available on this macOS.</p>`}
+      : `<p class="muted">Virtual displays aren't available on this ${computer()} yet.</p>`}
     </div>
     <div class="pane" ${addTab === "real" ? "" : "hidden"}>
       ${s.physical.length ? `<div class="row">${s.physical.map((p) =>
-        `<button data-phys="${p.id}">${p.builtin ? "Built-in" : "Display " + p.id} · ${p.width}×${p.height}</button>`).join("")}</div>`
+        `<button data-phys="${p.id}">${esc(p.name || (p.builtin ? "Built-in" : "Display"))} · ${p.width}×${p.height}</button>`).join("")}</div>`
         : `<p class="muted">All real displays are already added.</p>`}
     </div>`;
   el.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((b) => (b.onclick = () => { addTab = b.dataset.tab!; render(); }));
