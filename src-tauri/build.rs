@@ -22,6 +22,8 @@ fn main() {
         ] {
             println!("cargo:rustc-link-lib=framework={fw}");
         }
+        // The crypto library uses Swift, whose runtime is part of macOS but not on the default search path.
+        println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     }
     tauri_build::build()
 }

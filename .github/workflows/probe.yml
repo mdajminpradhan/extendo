@@ -32,3 +32,4 @@ jobs:
 
       - if: always()
         run: Get-ChildItem "$env:LOCALAPPDATA\Extendo\logs" | % { Get-Content $_.FullName -Tail 150 }
+# run 2

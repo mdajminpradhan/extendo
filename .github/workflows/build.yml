@@ -178,6 +178,11 @@ jobs:
           hdiutil attach out/*.dmg -mountpoint /tmp/dmg -nobrowse
           codesign --verify --deep --strict /tmp/dmg/Extendo.app
           lipo -archs /tmp/dmg/Extendo.app/Contents/MacOS/extendo
+      - name: The app starts and serves its page # Intel through Rosetta
+        run: |
+          /tmp/dmg/Extendo.app/Contents/MacOS/extendo & pid=$!
+          curl -sf --retry 25 --retry-delay 1 --retry-connrefused http://127.0.0.1:8737/ | grep -i "<title>"
+          kill -0 $pid && kill $pid
       - uses: actions/upload-artifact@v4
         with: { name: "mac-${{ matrix.name }}", path: out }
 
