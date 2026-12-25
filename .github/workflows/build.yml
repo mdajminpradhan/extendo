@@ -3,6 +3,7 @@ on:
   push:
     branches: [main, "claude/**"]
     tags: ["v*"]
+    paths-ignore: ["**.md", .github/workflows/probe.yml, .github/ISSUE_TEMPLATE/**]
   pull_request:
 permissions:
   contents: read
