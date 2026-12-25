@@ -36,7 +36,7 @@ const state = (page) => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("g
 const invoke = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
 
 let page = await launch();
-const chrome = await chromium.launch({ channel: "chrome", args: ["--disable-features=WebRtcHideLocalIpsWithMdns"] });
+const chrome = await chromium.launch({ channel: process.env.PROCESSOR_ARCHITECTURE === "ARM64" ? "msedge" : "chrome", args: ["--disable-features=WebRtcHideLocalIpsWithMdns"] });
 const view = await chrome.newPage({ viewport: { width: 1280, height: 720 } });
 view.on("pageerror", (e) => console.log("VIEWER ERROR", e));
 

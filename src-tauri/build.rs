@@ -6,6 +6,9 @@ fn main() {
             .flag("-fobjc-arc")
             .flag("-fmodules")
             .flag("-Wno-unused-parameter")
+            // Anything newer than the oldest supported macOS has to be checked at run time.
+            .flag("-Werror=unguarded-availability")
+            .flag("-Werror=unguarded-availability-new")
             .compile("extendo_native");
         for fw in [
             "ScreenCaptureKit",

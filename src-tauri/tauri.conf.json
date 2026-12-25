@@ -41,8 +41,8 @@
       }
     },
     "macOS": {
-      "minimumSystemVersion": "15.0",
-      "signingIdentity": null
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-"
     }
   }
 }

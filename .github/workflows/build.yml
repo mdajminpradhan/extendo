@@ -36,6 +36,9 @@ jobs:
       matrix:
         include:
           - { name: x64, os: windows-2022, target: x86_64-pc-windows-msvc, driver: driver-x64 }
+          - { name: arm64, os: windows-2022, target: aarch64-pc-windows-msvc, driver: driver-ARM64 }
+          # No virtual displays: Windows' display driver model needs 64-bit Windows.
+          - { name: x86, os: windows-2022, target: i686-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,6 +53,7 @@ jobs:
         with: { name: "${{ matrix.driver }}", path: src-tauri/driver }
       - run: npm run build
       - run: cargo test --release --target ${{ matrix.target }}
+        if: matrix.name != 'arm64' # can't run on this machine; the installed app is tested below
         working-directory: src-tauri
       - run: npx tauri build --bundles nsis --target ${{ matrix.target }} ${{ matrix.driver && '--config src-tauri/windows/driver.conf.json' || '' }}
       - run: |
@@ -60,24 +64,27 @@ jobs:
         with: { name: "windows-${{ matrix.name }}", path: out }
 
   windows-test:
-    name: Test on ${{ matrix.os }}
+    name: Test ${{ matrix.arch }} on ${{ matrix.os }}
     needs: windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        include:
+          - { os: windows-2022, arch: x64 }
+          - { os: windows-2025, arch: x64 }
+          - { os: windows-11-arm, arch: arm64 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/download-artifact@v4
-        with: { name: windows-x64, path: dl }
+        with: { name: "windows-${{ matrix.arch }}", path: dl }
       - run: npm install --no-save --ignore-scripts playwright-core
       - name: Install
         run: |
-          $p = Start-Process dl/Extendo-windows-x64-setup.exe /S -Wait -PassThru
+          $p = Start-Process dl/Extendo-windows-${{ matrix.arch }}-setup.exe /S -Wait -PassThru
           "exit code $($p.ExitCode)"
           Get-Content C:\ProgramData\Extendo\setup.log
           pnputil /enum-devices /class Display
@@ -100,3 +107,71 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "e2e-${{ matrix.os }}", path: e2e-out }
+
+  windows-x86-test:
+    name: Test x86 (real screen only)
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: windows-x86, path: dl }
+      - run: npm install --no-save --ignore-scripts playwright-core
+      # The installer refuses 64-bit Windows on purpose, so unpack it.
+      - run: 7z x dl/Extendo-windows-x86-setup.exe -oapp
+      - run: node tests/windows-e2e.mjs app/extendo.exe --no-driver
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: e2e-x86, path: e2e-out }
+
+  mac:
+    name: macOS (${{ matrix.name }})
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: apple-silicon, target: aarch64-apple-darwin }
+          - { name: intel, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri, key: "${{ matrix.target }}" }
+      - run: npm ci && npm run build
+      # Intel tests run through Rosetta.
+      - run: cargo test --release --target ${{ matrix.target }}
+        working-directory: src-tauri
+      - run: npx tauri build --bundles dmg --target ${{ matrix.target }}
+      - run: |
+          mkdir out
+          cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg out/Extendo-mac-${{ matrix.name }}.dmg
+          hdiutil attach out/*.dmg -mountpoint /tmp/dmg -nobrowse
+          codesign --verify --deep --strict /tmp/dmg/Extendo.app
+          lipo -archs /tmp/dmg/Extendo.app/Contents/MacOS/extendo
+      - uses: actions/upload-artifact@v4
+        with: { name: "mac-${{ matrix.name }}", path: out }
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, windows-test, windows-x86-test, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dl }
+      - run: |
+          mkdir out
+          cp dl/windows-*/*.exe dl/mac-*/*.dmg out/
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" out/* --draft --generate-notes --title "Extendo $GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,17 @@
+name: Something doesn't work
+description: Report a problem
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: "What happened?", description: "What did you do, what did you expect, what did you see?" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Extendo version, description: "Settings → Version" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Computer, placeholder: "Windows 10 22H2, Intel UHD 620" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Other device and browser, placeholder: "iPad 9, Safari" }
+  - type: textarea
+    attributes: { label: Logs, description: "Settings → Logs → Open folder. They contain device names and local addresses; remove what you don't want to share.", render: text }

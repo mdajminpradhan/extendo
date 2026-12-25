@@ -1,80 +1,87 @@
+<p align="center"><img src="assets/icon.svg" width="128" alt=""></p>
+
 # Extendo
 
-Turn any device with a browser (Surface Go, iPad, a Linux laptop…) into an extra monitor for your
-Mac. Extendo creates virtual displays on macOS and streams each one over your LAN with
-hardware H.264 + WebRTC at low latency.
+Use any device with a browser (tablet, phone, old laptop, another PC) as an extra monitor for your
+Windows PC or Mac. Nothing to install on the other device: open a short address or scan a QR code.
 
-- Apple Silicon, macOS 15. Personal app: plain `.app` / `.dmg`, no updater, no analytics.
-- Viewer: any modern browser, no install. `http://<mac-ip>:8737/d/<display-id>`
+- Real extra monitors: your computer sees each one as a display you can drag windows to.
+- Low latency over your own network: WebRTC with hardware H.264. No account, no cloud, no tracking.
+- As many screens as you need, or share a screen you already have.
 
-## Install
+## Download
 
-1. Open `Extendo.dmg`, drag **Extendo** into **Applications**.
-2. First open: the app is self-signed, so macOS blocks it. Either
-   - right-click Extendo → **Open** → **Open**, or
-   - System Settings → Privacy & Security → scroll down → **Open Anyway**, or
-   - `xattr -dr com.apple.quarantine /Applications/Extendo.app`
-3. Grant **Screen Recording**: the app shows a banner → *Request permission* → enable Extendo in
-   System Settings → Privacy & Security → Screen & System Audio Recording → quit & reopen.
-4. If macOS asks to let Extendo find devices on the **local network**, click **Allow**.
+From [Releases](../../releases):
+
+| Your computer | File | Extra monitors | Share a real screen |
+|---|---|---|---|
+| Windows 10 (2004 or newer) / 11, 64-bit | `Extendo-windows-x64-setup.exe` | ✓ | ✓ |
+| Windows on ARM | `Extendo-windows-arm64-setup.exe` | ✓ | ✓ |
+| Windows 10, 32-bit | `Extendo-windows-x86-setup.exe` | – | ✓ |
+| Mac with Apple Silicon, macOS 13+ | `Extendo-mac-apple-silicon.dmg` | ✓ | ✓ |
+| Mac with Intel, macOS 13+ | `Extendo-mac-intel.dmg` | ✓ | ✓ |
+
+32-bit Windows has no support for the kind of display driver Extendo uses.
+
+### Windows
+
+Run the installer. Windows SmartScreen warns because the app has no paid code-signing certificate:
+choose **More info → Run anyway**. The installer also sets up
+
+- the virtual display driver, built from [windows/driver](windows/driver) and signed with a
+  certificate that is created for that one build. Windows has to trust it, so the installer adds it
+  to the PC's trusted certificates. Its key is destroyed right after signing, so nothing else can
+  ever be signed with it;
+- a firewall rule that lets devices on your own network connect.
+
+Uninstalling removes the driver, certificate and rule again.
+
+### Mac
+
+Open the DMG and drag **Extendo** into **Applications**. The app isn't notarized, so macOS blocks
+the first start: System Settings → Privacy & Security → **Open Anyway**. Then grant **Screen
+Recording** when Extendo asks, and allow **local network** access. After an update macOS may want
+the Screen Recording permission again: switch Extendo off and on in that list.
 
 ## Use
 
-1. Create a virtual display (e.g. *Surface Go 3:2*). It appears in System Settings → Displays;
-   arrange it there like a real monitor.
-2. On the other device open the URL shown (or scan the QR).
-3. Double-click / double-tap = fullscreen. `S` = stats overlay, `F` = fullscreen. On touch devices
-   tap once to show the buttons (Fullscreen / Stats / Match this device).
-4. If the device's shape differs from the display, **Match this device** appears (in the viewer and
-   in the Mac app). One click resizes the virtual display to the device's screen; Extendo remembers
-   it for that device.
+1. **Add display**, pick a size, **Create display**. Arrange it in the system's display settings
+   like any monitor.
+2. On the other device open the address shown, for example `192.168.1.5:8737`, or scan the QR code.
+   With several displays each gets a number: `192.168.1.5:8737/2`.
+3. Double-tap or `F` = fullscreen, `S` = statistics.
+4. If the device has another shape, **Match this device** resizes the display to fit it, and
+   Extendo remembers that.
 
-Quality presets per display: Low Network (720p30, 2 Mbps), Balanced (1080p30, 5 Mbps),
-Smooth (1080p60, 8 Mbps) or Custom (scale, fps 15–60, 1–20 Mbps, keyframe interval). Adaptive mode
-lowers bitrate → resolution/fps on packet loss or high RTT and recovers automatically. All changes
-apply live.
+Quality can be changed live per display. Adaptive mode lowers it when the WiFi struggles and brings
+it back afterwards.
 
-## Build
+## Privacy
 
-Requirements: Xcode command line tools, Rust (`rustup default stable`), Node 20+.
-
-```sh
-npm install
-npm run dmg        # signs with a local self-signed identity and writes release/Extendo.dmg
-npm run clean      # removes target/, node_modules/, dist/
-```
-
-`scripts/setup-signing.sh` (run automatically by `npm run dmg`) creates the "Extendo Dev"
-certificate in `~/Library/Keychains/extendo-signing.keychain-db`. Keep it: signing every build
-with the same certificate means macOS keeps the Screen Recording permission across rebuilds.
-
-Tests: `cd src-tauri && cargo test` (config migrations/validation + a full WebRTC loopback test).
-
-Layout: `src-tauri/native/bridge.m` (virtual displays, ScreenCaptureKit, VideoToolbox),
-`src-tauri/src/` (server, WebRTC peers, per-display streamer + adaptive control, config, logs),
-`viewer/` (single-file viewer page), `src/` (Mac UI). Design notes: [PLAN.md](PLAN.md).
-
-## Files
-
-- Config: `~/Library/Application Support/com.extendo.app/config.json` (versioned; a corrupt file
-  is renamed to `config.corrupt-<time>.json` and defaults are used)
-- Logs: `~/Library/Logs/Extendo/extendo.log` (JSON lines, rotated, max ~5 MB)
+Anyone on the same network who opens the address can see that display, so use Extendo on networks
+you trust. Other websites and devices outside your network can't get in. Video is encrypted on the
+way. Extendo sends nothing to the internet.
 
 ## Troubleshooting
 
-**Black screen / "Waiting for Screen Recording permission"** – grant the permission (Install step 3)
-and restart Extendo. If you rebuilt with a different signature, toggle Extendo off/on in that list.
+**The other device can't connect.** Both must be on the same network; guest WiFi often separates
+devices. On Windows with another security suite, allow Extendo in its firewall. If the name ending
+in `.local` doesn't work, use the address with numbers.
 
-**Viewer can't connect** – Mac and device must be on the same network (guest WiFi often isolates
-clients). Allow Extendo in macOS Firewall / Local Network prompts. Try the IP URL instead of
-`.local`. Port in use? Extendo picks the next free port and shows it.
+**"The PC is locked or asking for permission".** Windows doesn't let apps see the lock screen or
+administrator prompts. The picture returns by itself.
+
+**No extra monitor on Windows.** Use **Install driver** in the app. Details are in
+`C:\ProgramData\Extendo\setup.log`.
+
+**Black picture in a video app.** Protected video (Netflix etc.) can't be captured.
 
 **Laggy on the Surface Go (2.4 GHz WiFi)**
 - Disable WiFi power saving (biggest win):
   `sudo iw dev wlan0 set power_save off`; permanently with NetworkManager:
   `/etc/NetworkManager/conf.d/wifi-powersave.conf` → `[connection]` `wifi.powersave = 2`
 - Use the *Low Network* preset or Custom with a lower scale; keep Adaptive on.
-- Prefer 5 GHz if the router supports it, and put the Mac on Ethernet if possible.
+- Prefer 5 GHz if the router supports it, and put the computer on Ethernet if possible.
 - Press `S` in the viewer: if `decoder` is a software decoder (e.g. libavcodec/OpenH264) and
   decode time is > 10 ms, enable hardware decoding:
   - Chromium: `chromium --enable-features=AcceleratedVideoDecodeLinuxGL,VaapiVideoDecoder --ignore-gpu-blocklist`
@@ -89,10 +96,32 @@ Auto-Lock → Never while using it.
 **Black bars at the sides** – the browser's tabs/address bar take height, so a 3:2 picture no
 longer fits a 3:2 screen. Tap **Fullscreen** (shown after connecting; also double-click or `F`).
 For a permanent "monitor" window on the Surface:
-`chromium --app=http://<mac-ip>:8737/d/<id> --start-fullscreen` (or `--kiosk`), or in Firefox press F11.
+`chromium --app=http://<ip>:8737 --start-fullscreen` (or `--kiosk`), or in Firefox press F11.
 
 **iPad Safari** – add the page to the Home Screen for a chrome-less fullscreen view; double-tap
 toggles fullscreen.
 
-**Ghost display after a crash** – can't happen: virtual displays belong to the Extendo process and
-macOS removes them when it exits for any reason.
+**Something else?** Settings → Logs → Open folder, and [open an issue](../../issues/new/choose).
+
+## Build it yourself
+
+Node 20+ and Rust. Windows also needs the Visual Studio C++ build tools, macOS the Xcode command
+line tools.
+
+```sh
+npm ci
+npx tauri dev                    # run it
+npx tauri build                  # installer or app
+cd src-tauri && cargo test
+```
+
+The Windows driver is built separately with the WDK (`windows/driver/build.ps1`); copy its output
+to `src-tauri/driver` and add `--config src-tauri/windows/driver.conf.json` to the build. On Linux
+the app runs with a test picture instead of real displays, which is enough to work on the server
+and viewer. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE). The Windows driver is based on
+[SudoVDA](https://github.com/SudoMaker/SudoVDA) (MIT/CC0). Software encoding uses
+[OpenH264](https://github.com/cisco/openh264) (BSD-2-Clause), compiled from source.

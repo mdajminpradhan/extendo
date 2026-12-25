@@ -300,12 +300,22 @@ static SCStreamConfiguration *sc_config(const ExtStreamConfig *c) {
 
 - (bool)createEncoderW:(int32_t)w h:(int32_t)h {
     [self destroyEncoder];
-    NSDictionary *spec = @{
-        (__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl : @YES,
-        (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES,
-    };
-    OSStatus st = VTCompressionSessionCreate(NULL, w, h, kCMVideoCodecType_H264,
-                                             (__bridge CFDictionaryRef)spec, NULL, NULL, NULL, NULL, &_vt);
+    // Low-latency hardware encoding needs Apple Silicon or a recent Intel chip; older Macs get
+    // whatever they have, down to the software encoder.
+    NSArray<NSDictionary *> *specs = @[
+        @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl : @YES,
+          (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES},
+        @{(__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES},
+        @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl : @YES},
+        @{},
+    ];
+    OSStatus st = noErr;
+    for (NSDictionary *spec in specs) {
+        _vt = NULL;
+        st = VTCompressionSessionCreate(NULL, w, h, kCMVideoCodecType_H264, (__bridge CFDictionaryRef)spec, NULL, NULL,
+                                        NULL, NULL, &_vt);
+        if (st == noErr && _vt) break;
+    }
     if (st != noErr || !_vt) {
         _vt = NULL;
         [self emit:1 msg:[NSString stringWithFormat:@"VTCompressionSessionCreate failed (%d)", (int)st]];
