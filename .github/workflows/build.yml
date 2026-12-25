@@ -3,7 +3,7 @@ on:
   push:
     branches: [main, "claude/**"]
     tags: ["v*"]
-    paths-ignore: ["**.md", .github/workflows/probe.yml, .github/ISSUE_TEMPLATE/**]
+    paths-ignore: ["**.md", .github/ISSUE_TEMPLATE/**]
   pull_request:
 permissions:
   contents: read
@@ -113,6 +113,9 @@ jobs:
           pnputil /enum-devices /class Display
           netsh advfirewall firewall show rule name=Extendo
           if ($p.ExitCode) { exit 1 }
+      - name: Close the first-run setup screen that covers everything on this machine
+        if: matrix.os == 'windows-11-arm'
+        run: Stop-Process -Name WWAHost -Force -ErrorAction SilentlyContinue; Start-Sleep 4
       # Lets the test drive the app's window. Current WebView2 versions ignore the environment variable.
       - run: |
           $k = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
