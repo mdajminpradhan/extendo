@@ -27,6 +27,30 @@ jobs:
           name: driver-${{ matrix.arch }}
           path: out
 
+  test:
+    name: Unit tests (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, target: x86_64-pc-windows-msvc }
+          - { os: windows-2022, target: i686-pc-windows-msvc }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15, target: x86_64-apple-darwin } # through Rosetta
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - run: rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri, key: "test-${{ matrix.target }}" }
+      - run: npm ci
+      - run: npm run build
+      - run: cargo test --target ${{ matrix.target }}
+        working-directory: src-tauri
+
   windows:
     name: Windows (${{ matrix.name }})
     needs: driver
@@ -51,10 +75,6 @@ jobs:
       - uses: actions/download-artifact@v4
         if: matrix.driver
         with: { name: "${{ matrix.driver }}", path: src-tauri/driver }
-      - run: npm run build
-      - run: cargo test --release --target ${{ matrix.target }}
-        if: matrix.name != 'arm64' # can't run on this machine; the installed app is tested below
-        working-directory: src-tauri
       - run: npx tauri build --bundles nsis --target ${{ matrix.target }} ${{ matrix.driver && '--config src-tauri/windows/driver.conf.json' || '' }}
       - run: |
           New-Item -ItemType Directory out | Out-Null
@@ -143,10 +163,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri, key: "${{ matrix.target }}" }
-      - run: npm ci && npm run build
-      # Intel tests run through Rosetta.
-      - run: cargo test --release --target ${{ matrix.target }}
-        working-directory: src-tauri
+      - run: npm ci
       - run: npx tauri build --bundles dmg --target ${{ matrix.target }}
       - run: |
           mkdir out
@@ -160,7 +177,7 @@ jobs:
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, windows-test, windows-x86-test, mac]
+    needs: [test, windows, windows-test, windows-x86-test, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
