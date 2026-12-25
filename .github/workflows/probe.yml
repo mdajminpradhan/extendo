@@ -12,10 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2022, arch: x64, policy: no }
-          - { os: windows-2025, arch: x64, policy: no }
-          - { os: windows-2025, arch: x64, policy: yes }
-          - { os: windows-11-arm, arch: arm64, policy: yes }
+          - { os: windows-11-arm, arch: arm64, policy: yes, gdi: "" }
+          - { os: windows-11-arm, arch: arm64, policy: yes, gdi: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,7 +25,10 @@ jobs:
         run: |
           foreach ($r in 'HKLM','HKCU') { $k="${r}:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"; New-Item -Force $k | Out-Null; New-ItemProperty -Force $k -Name 'extendo.exe' -Value '--remote-debugging-port=9222' | Out-Null }
       - run: Start-Process dl/Extendo-windows-${{ matrix.arch }}-setup.exe /S -Wait
-      - run: node tests/windows-e2e.mjs "C:\Program Files\Extendo\extendo.exe"
+      - run: |
+          if ("${{ matrix.gdi }}") { $env:EXTENDO_CAPTURE_GDI = "1" }
+          node tests/windows-e2e.mjs "C:\Program Files\Extendo\extendo.exe"
         env: { VIEW_PATH: /1 }
+
       - if: always()
         run: Get-ChildItem "$env:LOCALAPPDATA\Extendo\logs" | % { Get-Content $_.FullName -Tail 150 }

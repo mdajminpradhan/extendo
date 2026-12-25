@@ -112,6 +112,11 @@ jobs:
           pnputil /enum-devices /class Display
           netsh advfirewall firewall show rule name=Extendo
           if ($p.ExitCode) { exit 1 }
+      # Lets the test drive the app's window. Current WebView2 versions ignore the environment variable.
+      - run: |
+          $k = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $k | Out-Null
+          New-ItemProperty -Force $k -Name extendo.exe -Value '--remote-debugging-port=9222' | Out-Null
       - run: node tests/windows-e2e.mjs "C:\Program Files\Extendo\extendo.exe"
       - name: Uninstall leaves nothing behind
         run: |

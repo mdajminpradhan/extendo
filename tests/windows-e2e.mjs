@@ -73,6 +73,13 @@ function paint(color, bounds) {
   const ps = `Add-Type -AssemblyName System.Windows.Forms;$f=New-Object Windows.Forms.Form;$f.FormBorderStyle='None';$f.StartPosition='Manual';$f.TopMost=$true;$f.BackColor='${color}';$f.Bounds=New-Object Drawing.Rectangle(${bounds});[void]$f.ShowDialog()`;
   return spawn("powershell", ["-NoProfile", "-Command", ps], { stdio: "inherit" });
 }
+/** What Windows itself says is on that screen, to tell capture problems from test problems. */
+const onScreen = (a) => execFileSync("powershell", ["-NoProfile", "-Command", `
+  Add-Type -AssemblyName System.Drawing,System.Windows.Forms;
+  $b=New-Object Drawing.Bitmap 1,1;$g=[Drawing.Graphics]::FromImage($b);
+  foreach($p in @(@(${a.x + 200},${a.y + 200}),@(${a.x + (a.w >> 1)},${a.y + (a.h >> 1)}))){$g.CopyFromScreen($p[0],$p[1],0,0,$b.Size);"pixel $p = $($b.GetPixel(0,0))"};
+  Get-Process | ? MainWindowTitle | Format-Table Id,ProcessName,MainWindowTitle;
+  Get-Process powershell,pwsh -ErrorAction SilentlyContinue | Format-Table Id,ProcessName,MainWindowHandle,Responding`]).toString();
 const screens = () => JSON.parse(execFileSync("powershell", ["-NoProfile", "-Command",
   "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class D { [DllImport(\"user32\")] public static extern bool SetProcessDPIAware(); }'; [void][D]::SetProcessDPIAware(); Add-Type -AssemblyName System.Windows.Forms; ConvertTo-Json -Compress @([Windows.Forms.Screen]::AllScreens | % { @{n=$_.DeviceName;x=$_.Bounds.X;y=$_.Bounds.Y;w=$_.Bounds.Width;h=$_.Bounds.Height;p=$_.Primary} })"]).toString());
 
@@ -116,7 +123,7 @@ try {
   const box = (a) => `${a.x},${a.y},${a.w},${a.h}`;
   for (const [name, rgb] of [["Red", [255, 0, 0]], ["Lime", [0, 255, 0]], ["Blue", [0, 0, 255]], ["Orange", [255, 165, 0]]]) {
     const w = paint(name, box(area));
-    const got = await playing(`${name} on the viewer`, (v) => v.avg.every((c, i) => Math.abs(c - rgb[i]) < 14));
+    const got = await playing(`${name} on the viewer`, (v) => v.avg.every((c, i) => Math.abs(c - rgb[i]) < 14)).catch((e) => { console.log(onScreen(area)); throw e; });
     step(`${name} arrives as ${got.avg}`);
     w.kill();
   }
