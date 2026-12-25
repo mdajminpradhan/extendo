@@ -6,3 +6,6 @@ src-tauri/gen/
 release/
 *.dmg
 .DS_Store
+windows/driver/build/
+windows/driver/obj/
+src-tauri/driver/

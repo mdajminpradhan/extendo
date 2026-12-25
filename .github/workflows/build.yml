@@ -1,0 +1,28 @@
+name: Build
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  driver:
+    name: Display driver (${{ matrix.arch }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+      - run: windows/driver/build.ps1 -Arch ${{ matrix.arch }} -Out out
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: driver-${{ matrix.arch }}
+          path: out
