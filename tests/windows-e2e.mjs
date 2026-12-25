@@ -26,7 +26,16 @@ async function until(what, fn, ms = 30000) {
 let proc;
 async function launch() {
   proc = spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" }, stdio: "inherit" });
-  const b = await until("app window", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 60000);
+  const b = await until("app window", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 45000).catch((e) => {
+    // Tell apart "the app has no window" from "the window can't be remote controlled".
+    console.log(execFileSync("powershell", ["-NoProfile", "-Command", `
+      Get-Process extendo | Format-List Id,Responding,MainWindowTitle,MainWindowHandle;
+      Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Format-List ProcessId,ParentProcessId,CommandLine;
+      Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 8737,9222 | Format-Table LocalAddress,LocalPort,OwningProcess;
+      Get-WinEvent -LogName Application -MaxEvents 15 | Format-List TimeCreated,ProviderName,Message`]).toString());
+    proc.kill();
+    throw e;
+  });
   const page = await until("app page", () => b.contexts()[0].pages()[0]);
   page.on("pageerror", (e) => console.log("APP ERROR", e));
   await page.waitForSelector("#add *");
@@ -91,7 +100,7 @@ try {
   step(`address: ${url}`);
   assert.match(url, /^http:\/\/[\d.]+:8737$/);
 
-  await view.goto(url);
+  await view.goto(url + (process.env.VIEW_PATH ?? ""));
   const first = await playing("first picture");
   step(`picture ${first.w}×${first.h}`);
 

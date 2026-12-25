@@ -141,7 +141,7 @@
     cleanup();
     setMsg("Connecting…");
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(displayId)}`);
+    ws = new WebSocket(`${proto}://${location.host}/ws${displayId && "/" + encodeURIComponent(displayId)}`);
     ws.onopen = () => send({ type: "hello", deviceKey: deviceKey(), label: label(), screen: screenInfo() });
     ws.onclose = () => {
       // The page stays open while the computer sleeps or Extendo is closed; keep trying.

@@ -49,6 +49,7 @@ pub async fn start(app: Arc<App>) -> Result<u16, String> {
         .route("/icon.png", get(|| icon(include_bytes!("../icons/128x128@2x.png"))))
         .route("/d/{id}", get(viewer))
         .route("/ws", get(ws_only))
+        .route("/ws/", get(ws_only))
         .route("/ws/{id}", get(ws))
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app);
