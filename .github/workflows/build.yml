@@ -46,6 +46,8 @@ jobs:
       - run: rustup default stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri, key: "test-${{ matrix.target }}" }
+      - if: runner.os == 'Windows' # an assembler for the crypto and video libraries
+        run: choco install nasm -y --no-progress && echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
       - run: npm ci
       - run: npm run build
       - run: cargo test --target ${{ matrix.target }}
