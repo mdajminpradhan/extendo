@@ -191,7 +191,7 @@ jobs:
         with: { name: "mac-${{ matrix.name }}", path: out }
 
   release:
-    name: Draft release
+    name: Release files
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, windows, windows-test, windows-x86-test, mac]
     runs-on: ubuntu-latest
@@ -205,6 +205,9 @@ jobs:
           mkdir out
           cp dl/windows-*/*.exe dl/mac-*/*.dmg out/
           (cd out && sha256sum * > SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" out/* --draft --generate-notes --title "Extendo $GITHUB_REF_NAME"
+          # The release exists already when the tag was made on GitHub's "new release" page.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "Extendo $GITHUB_REF_NAME"
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}
