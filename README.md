@@ -5,6 +5,8 @@
 Use any device with a browser (tablet, phone, old laptop, another PC) as an extra monitor for your
 Windows PC or Mac. Nothing to install on the other device: open a short address or scan a QR code.
 
+**[extendo-web.vercel.app](https://extendo-web.vercel.app)**
+
 [![Build](https://github.com/mdajminpradhan/extendo/actions/workflows/build.yml/badge.svg)](https://github.com/mdajminpradhan/extendo/actions/workflows/build.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-e8430b)](LICENSE)
 [![Windows and macOS](https://img.shields.io/badge/for-Windows%20and%20macOS-ffa11f)](#download)
