@@ -5,21 +5,27 @@
 Use any device with a browser (tablet, phone, old laptop, another PC) as an extra monitor for your
 Windows PC or Mac. Nothing to install on the other device: open a short address or scan a QR code.
 
+[![Build](https://github.com/mdajminpradhan/extendo/actions/workflows/build.yml/badge.svg)](https://github.com/mdajminpradhan/extendo/actions/workflows/build.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-e8430b)](LICENSE)
+[![Windows and macOS](https://img.shields.io/badge/for-Windows%20and%20macOS-ffa11f)](#download)
+
+![Windows on a Mac are dragged onto a tablet, a phone and an old laptop beside it](assets/demo.gif)
+
 - Real extra monitors: your computer sees each one as a display you can drag windows to.
 - Low latency over your own network: WebRTC with hardware H.264. No account, no cloud, no tracking.
 - As many screens as you need, or share a screen you already have.
 
 ## Download
 
-From [Releases](../../releases):
+Version 0.2.0. Click the file for your computer, or see all [releases](../../releases).
 
 | Your computer | File | Extra monitors | Share a real screen |
 |---|---|---|---|
-| Windows 10 (2004 or newer) / 11, 64-bit | `Extendo-windows-x64-setup.exe` | ✓ | ✓ |
-| Windows on ARM | `Extendo-windows-arm64-setup.exe` | ✓ | ✓ |
-| Windows 10, 32-bit | `Extendo-windows-x86-setup.exe` | – | ✓ |
-| Mac with Apple Silicon, macOS 13+ | `Extendo-mac-apple-silicon.dmg` | ✓ | ✓ |
-| Mac with Intel, macOS 13+ | `Extendo-mac-intel.dmg` | ✓ | ✓ |
+| Windows 10 (2004 or newer) / 11, 64-bit | [Extendo-windows-x64-setup.exe](https://github.com/mdajminpradhan/extendo/releases/download/v0.2.0/Extendo-windows-x64-setup.exe) | ✓ | ✓ |
+| Windows on ARM | [Extendo-windows-arm64-setup.exe](https://github.com/mdajminpradhan/extendo/releases/download/v0.2.0/Extendo-windows-arm64-setup.exe) | ✓ | ✓ |
+| Windows 10, 32-bit | [Extendo-windows-x86-setup.exe](https://github.com/mdajminpradhan/extendo/releases/download/v0.2.0/Extendo-windows-x86-setup.exe) | – | ✓ |
+| Mac with Apple Silicon, macOS 13+ | [Extendo-mac-apple-silicon.dmg](https://github.com/mdajminpradhan/extendo/releases/download/v0.2.0/Extendo-mac-apple-silicon.dmg) | ✓ | ✓ |
+| Mac with Intel, macOS 13+ | [Extendo-mac-intel.dmg](https://github.com/mdajminpradhan/extendo/releases/download/v0.2.0/Extendo-mac-intel.dmg) | ✓ | ✓ |
 
 32-bit Windows has no support for the kind of display driver Extendo uses.
 
@@ -67,6 +73,10 @@ way. Extendo sends nothing to the internet.
 **The other device can't connect.** Both must be on the same network; guest WiFi often separates
 devices. On Windows with another security suite, allow Extendo in its firewall. If the name ending
 in `.local` doesn't work, use the address with numbers.
+
+**Chrome on a Mac says the address is unreachable, but Safari opens it.** macOS blocks Chrome from
+the local network. Turn Chrome on in System Settings → Privacy & Security → Local Network, then
+restart Chrome.
 
 **"The PC is locked or asking for permission".** Windows doesn't let apps see the lock screen or
 administrator prompts. The picture returns by itself.
@@ -119,6 +129,11 @@ The Windows driver is built separately with the WDK (`windows/driver/build.ps1`)
 to `src-tauri/driver` and add `--config src-tauri/windows/driver.conf.json` to the build. On Linux
 the app runs with a test picture instead of real displays, which is enough to work on the server
 and viewer. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Support Extendo
+
+Extendo is free. To help it along, star the repository, [report a problem](../../issues/new/choose)
+or send a change.
 
 ## License
 
